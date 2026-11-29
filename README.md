@@ -52,7 +52,7 @@ Install it on your phone on its own (open the link → Add to Home Screen).
 | Meal scanners | **AI photo scan** (photo and/or description → each food with grams, kcal and macros, editable before adding; needs your own Anthropic API key in Settings) and **barcode scan** (packaged products from Open Food Facts, free) |
 | Food database | 730+ foods (about 290 Egyptian, 290 international, 150 basic ingredients) with Arabic names (search in English or Arabic), plus your own foods and favorites |
 | Workout plans | Builds a full plan from your goal (lose fat, build muscle, strength, fitness, endurance, tone), level, where you train (home with no equipment, home with bands/pull-up bar, home with dumbbells, gym), 2–6 days a week and 30–90 minutes. **Everything is editable**: rename days, pick weekdays, swap/add/remove/reorder exercises, change sets, reps and rest. Save several plans and choose the active one |
-| Exercise library | 120 exercises with Arabic names, muscle, equipment and a how-to tip |
+| Exercise library | 119 exercises with Arabic names, muscle, equipment and a how-to tip |
 | Workout logging | Start today's workout, log weight × reps for every set (last time's weights are filled in), rest timer, swap exercises on the spot, finish to save minutes and calories burned; personal records |
 | Activities | Log walking, football, padel, swimming and 20+ more; calories burned from MET values |
 | Nutrition + training | A nutrition plan can be linked to a workout plan: training days automatically get extra calories (the workout's estimated burn, a fixed amount, or none), mostly as carbs; a share of extra activity calories can be added back (Settings) |
