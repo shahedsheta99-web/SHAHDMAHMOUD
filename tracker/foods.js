@@ -6,6 +6,8 @@
 //  Values are typical home/restaurant portions (approximate). Edit freely;
 //  you can also add your own foods inside the app.
 // =====================================================================
+import { MORE } from './foods-more.js';
+
 const R = [
   // ---------- Egyptian breakfast ----------
   ['Ful medames (plain)', 'فول مدمس سادة', 'eg', 'Egyptian breakfast', '1 cup', 250, 280, 19, 40, 4, 'bld'],
@@ -345,7 +347,7 @@ const R = [
 
 const slug = (s) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
 const seen = new Set();
-export const FOODS = R.filter((r) => { if (seen.has(r[0])) return false; seen.add(r[0]); return true; })
+export const FOODS = R.concat(MORE).filter((r) => { if (seen.has(r[0])) return false; seen.add(r[0]); return true; })
   .map(([name, ar, region, cat, serving, g, kcal, p, c, f, meals]) =>
     ({ id: 'f-' + slug(name), name, ar, region, cat, serving, g, kcal, p, c, f, meals }));
 

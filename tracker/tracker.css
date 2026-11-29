@@ -139,3 +139,55 @@ button.chip { font: inherit; font-size: .85rem; cursor: pointer; }
 .num { unicode-bidi: plaintext; }
 input[type="number"], input[type="date"] { direction: ltr; }
 [dir="rtl"] input[type="number"] { text-align: right; }
+
+/* ---------- workouts ---------- */
+.good-t { color: var(--good); font-weight: 600; margin-top: 2px; }
+.hero { border: 2px solid var(--brand); background: var(--brand-soft); }
+.done-card { border-left: 4px solid var(--good); }
+[dir="rtl"] .done-card { border-left: 1px solid var(--line); border-right: 4px solid var(--good); }
+.weekstrip { display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px; margin-bottom: 14px; }
+.wday { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 6px 2px; text-align: center; display: flex; flex-direction: column; font-size: .8rem; }
+.wday small { color: var(--muted); }
+.wday span { font-size: 1rem; }
+.wday.train { border-color: var(--brand); }
+.wday.today { background: var(--brand-soft); font-weight: 700; }
+.wday.ok { background: var(--good-bg); border-color: var(--good); }
+.wrow, .tc-row { display: flex; align-items: center; gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.wrow b { min-width: 6.5em; } .wrow span { flex: 1; } .wrow.rest { color: var(--muted); }
+.tc-row span:first-child { flex: 1; }
+.training .btn.ghost.sm { margin-top: 8px; }
+.prs { list-style: none; padding: 0; margin: 0; }
+.prs li { display: flex; gap: 8px; align-items: baseline; padding: 6px 0; border-bottom: 1px solid var(--line); }
+.prs li span { flex: 1; }
+.small-b { font-size: 1rem !important; }
+.today-w .chips span { background: var(--brand-soft); padding: .15rem .5rem; border-radius: 99px; font-size: .82rem; }
+.linkish { border: 0; background: none; padding: 0; font: inherit; font-weight: 700; color: var(--ink); text-align: start; cursor: pointer; text-decoration: underline dotted var(--muted); }
+.wlist { list-style: none; margin: 6px 0 10px; padding: 0; }
+.wlist li { display: grid; grid-template-columns: 1fr auto auto; gap: 8px; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.wl-name { display: flex; flex-direction: column; min-width: 0; }
+.wl-rx { display: flex; gap: 6px; }
+.wl-rx label { display: flex; flex-direction: column; align-items: center; font-size: .7rem; color: var(--muted); }
+.wl-rx input { width: 58px; padding: .3rem; text-align: center; font-size: 15px; }
+.wl-rx input.reps { width: 70px; direction: ltr; }
+.wl-btns { display: flex; gap: 2px; }
+.wl-btns button { border: 1px solid var(--line); background: var(--bg); color: var(--ink); border-radius: 6px; width: 30px; height: 30px; cursor: pointer; padding: 0; }
+.wl-btns button.x { border: 0; background: transparent; }
+@media (max-width: 600px) { .wlist li { grid-template-columns: 1fr auto; } .wl-rx { grid-column: 1 / -1; grid-row: 2; } .wl-btns { grid-row: 1; grid-column: 2; } }
+.sx h3 { margin: 0; }
+.sets { width: 100%; border-collapse: collapse; margin: 6px 0 8px; }
+.sets th { font-size: .78rem; color: var(--muted); font-weight: 600; padding: 4px; text-align: center; }
+.sets td { padding: 3px 4px; text-align: center; }
+.sets td:first-child { font-weight: 700; color: var(--muted); width: 2.5em; }
+.sets input[type="number"] { text-align: center; padding: .35rem; }
+.sets input[type="checkbox"] { width: 28px; height: 28px; accent-color: var(--good); }
+.sets tr.ok td { background: var(--good-bg); }
+.chk.big input { width: 26px; height: 26px; }
+#restbar { position: fixed; left: 50%; transform: translateX(-50%); bottom: 20px; z-index: 45; display: flex; align-items: center; gap: 10px; background: var(--ink); color: var(--bg);
+  padding: .5rem .6rem .5rem 1rem; border-radius: 99px; box-shadow: 0 6px 24px rgba(0,0,0,.3); font-variant-numeric: tabular-nums; }
+#restbar b { font-size: 1.3rem; min-width: 3.2em; text-align: center; }
+#restbar button { border: 0; border-radius: 99px; padding: .35rem .7rem; font: inherit; font-weight: 700; background: var(--bg); color: var(--ink); cursor: pointer; }
+@media (max-width: 760px) { #restbar { bottom: 80px; } .tnav a { font-size: .62rem; padding: .25rem .15rem; } .tnav a i { font-size: 1.1rem; } }
+.actgrid { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+.actgrid .chip { margin: 0; cursor: pointer; }
+body:has(#restbar) #toast { bottom: 84px; }
+@media (max-width: 760px) { body:has(#restbar) #toast { bottom: 146px; } }
