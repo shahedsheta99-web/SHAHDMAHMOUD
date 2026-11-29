@@ -25,6 +25,11 @@ export const MACRO = {
     lipid: { init: [1, 1], adv: [1, 1], goal: [1, 2] } },
 };
 export const LIPID_MAX_RATE = 0.15; // g/kg/h (infants)
+// Line limits (your unit's rules): osmolarity mOsm/L, final dextrose %, K and Ca (with phosphate) per 1000 mL
+export const LINE_LIMITS = {
+  peripheral: { osm: 870, dex: 12.5, k: 40, ca: 5 },
+  central: { osm: null, dex: null, k: 60, ca: 6 },
+};
 
 // ---- Table 6: electrolytes per kg/day (big = adolescents & children > 50 kg: Ca/P/Mg per DAY) ----
 export const LYTES = {
@@ -171,13 +176,6 @@ export function computeTPN(t, ctx) {
   const naFromGlyco = pMl * conc.glycoNa;
   const naclMeq = Math.max(0, res.lytes.na.day - naFromGlyco - res.aa.na);
   if (naFromGlyco > res.lytes.na.day + 0.01 && res.lytes.p.day > 0) res.warnings.push(['warn', `Glycophos alone gives ${naFromGlyco.toFixed(1)} mEq Na, more than the ${res.lytes.na.day.toFixed(1)} mEq Na ordered.`]);
-  res.add = [
-    { key: 'nacl', name: 'NaCl', amount: naclMeq, unit: 'mEq', ml: naclMeq / conc.nacl, conc: `${conc.nacl * 1000} mEq/L` },
-    { key: 'kcl', name: 'KCl', amount: res.lytes.k.day, unit: 'mEq', ml: res.lytes.k.day / conc.kcl, conc: `${conc.kcl} mEq/mL` },
-    { key: 'glyco', name: 'Na PO4 (Glycophos)', amount: res.lytes.p.day, unit: 'mmol', ml: pMl, conc: `${conc.glycoP} mmol P/mL (Na ${conc.glycoNa})` },
-    { key: 'mgso4', name: 'MgSO4', amount: res.lytes.mg.day, unit: 'mEq', ml: res.lytes.mg.day / conc.mgso4, conc: `${conc.mgso4} mEq/mL` },
-    { key: 'cagluc', name: 'Ca gluconate', amount: res.lytes.ca.day, unit: 'mEq', ml: res.lytes.ca.day / conc.cagluc, conc: `${conc.cagluc} mEq/mL` },
-  ];
   // Vitamins & trace elements (local products, mL/day)
   res.vit = [
     { key: 'soluvit', name: 'Soluvit N', ml: n(t.soluvit) ?? 0 },
@@ -185,40 +183,68 @@ export function computeTPN(t, ctx) {
     { key: 'addamel', name: 'Addamel N', ml: n(t.addamel) ?? 0 },
   ];
 
-  // Volume — no sterile water by default. Water is added ONLY when a peripheral
-  // line needs it (ASPEN peripheral limits: osmolarity ≤ 900 mOsm/L, dextrose ≤ 12.5%),
-  // plus any extra water you choose to add.
+  // Volume — no sterile water by default. Water is added ONLY when needed to meet the
+  // line limits (LINE_LIMITS): peripheral osmolarity < 870 mOsm/L and dextrose ≤ 12.5%,
+  // potassium ≤ 40 (peripheral) / 60 (central) mEq per 1000 mL; plus any extra water you add.
+  // Calcium: when phosphate is in the bag, Ca is capped at 5 (peripheral) / 6 (central)
+  // mEq per 1000 mL; without phosphate, Ca is given as ordered (ASPEN table).
   const line = t.line === 'central' ? 'central' : 'peripheral';
-  res.lineChosen = line;
+  const lim = LINE_LIMITS[line];
+  res.lineChosen = line; res.lim = lim;
   const allowance = n(t.volume) ?? ctx.maintenance;  // fluid allowance (maximum TPN volume)
   res.volTarget = allowance;
-  const fixed = res.aa.ml + (res.glut?.ml || 0) + res.add.reduce((s, a) => s + a.ml, 0) + res.vit.reduce((s, v) => s + v.ml, 0) + (res.lipid.inBag ? res.lipid.ml : 0);
-  let stock = t.dexStock && t.dexStock !== 'auto' ? +t.dexStock : null;
-  // auto: the lowest dextrose concentration that still fits inside the fluid allowance
-  if (!stock) stock = DEX_STOCKS.find((c) => !allowance || fixed + dexG / (c / 100) <= allowance + 1e-9) || 50;
-  res.dex.stock = stock; res.dex.ml = dexG / (stock / 100);
   const extra = Math.max(0, n(t.extraWater) || 0);
-  const base = fixed + res.dex.ml + extra;
-  // Osmolarity numerator (your sheet's method): AA g×10 + dextrose g×5 + lipid g×1.3 (if in bag) + (Na+K+Ca+Mg mEq + P mmol)×2
-  const lyteSum = res.lytes.na.day + res.lytes.k.day + res.lytes.ca.day + res.lytes.mg.day + res.lytes.p.day;
-  // amino acids: product osmolarity from the comparison table when known (else g × 10)
-  const osm = res.aa.osm + (res.glut ? res.glut.ml * DIPEPTIVEN.osm / 1000 : 0) + dexG * 5 + (res.lipid.inBag ? res.lipid.g * 1.3 : 0) + lyteSum * 2;
-  res.osmTotal = osm;
   const lipidBagMl = res.lipid.inBag ? res.lipid.ml : 0;
-  const needOsm = line === 'peripheral' ? osm / 900 * 1000 : 0;          // mL needed for ≤ 900 mOsm/L
-  const needDex = line === 'peripheral' ? dexG / 0.125 + lipidBagMl : 0;  // mL needed for dextrose ≤ 12.5%
-  const required = Math.max(base, needOsm, needDex);
-  res.swfiAuto = Math.max(0, required - base);
-  res.swfiExtra = extra;
-  res.swfi = extra + res.swfiAuto;
-  res.swfiReason = res.swfiAuto > 0 ? (needOsm >= needDex ? 'to keep osmolarity ≤ 900 mOsm/L (peripheral)' : 'to keep dextrose ≤ 12.5% (peripheral)') : '';
-  res.bagVol = base + res.swfiAuto; // main bag (includes lipid when in bag)
+  const caOrdered = res.lytes.ca.day, hasP = res.lytes.p.day > 0;
+  const fixedStock = t.dexStock && t.dexStock !== 'auto' ? +t.dexStock : null;
+  let caDay = caOrdered, v;
+  const build = (ca) => {
+    const add = [
+      { key: 'nacl', name: 'NaCl', amount: naclMeq, unit: 'mEq', ml: naclMeq / conc.nacl, conc: `${conc.nacl * 1000} mEq/L` },
+      { key: 'kcl', name: 'KCl', amount: res.lytes.k.day, unit: 'mEq', ml: res.lytes.k.day / conc.kcl, conc: `${conc.kcl} mEq/mL` },
+      { key: 'glyco', name: 'Na PO4 (Glycophos)', amount: res.lytes.p.day, unit: 'mmol', ml: pMl, conc: `${conc.glycoP} mmol P/mL (Na ${conc.glycoNa})` },
+      { key: 'mgso4', name: 'MgSO4', amount: res.lytes.mg.day, unit: 'mEq', ml: res.lytes.mg.day / conc.mgso4, conc: `${conc.mgso4} mEq/mL` },
+      { key: 'cagluc', name: 'Ca gluconate', amount: ca, unit: 'mEq', ml: ca / conc.cagluc, conc: `${conc.cagluc} mEq/mL` },
+    ];
+    const fixed = res.aa.ml + (res.glut?.ml || 0) + add.reduce((s, x) => s + x.ml, 0) + res.vit.reduce((s, x) => s + x.ml, 0) + lipidBagMl;
+    // auto: the lowest dextrose concentration that still fits inside the fluid allowance
+    const stock = fixedStock || DEX_STOCKS.find((c) => !allowance || fixed + dexG / (c / 100) <= allowance + 1e-9) || 50;
+    const dexMl = dexG / (stock / 100);
+    const base = fixed + dexMl + extra;
+    // Osmolarity numerator: AA (product osmolarity, else g×10) + dextrose g×5 + lipid g×1.3 (in bag) + (Na+K+Ca+Mg mEq + P mmol)×2
+    const lyteSum = res.lytes.na.day + res.lytes.k.day + ca + res.lytes.mg.day + res.lytes.p.day;
+    const osm = res.aa.osm + (res.glut ? res.glut.ml * DIPEPTIVEN.osm / 1000 : 0) + dexG * 5 + (res.lipid.inBag ? res.lipid.g * 1.3 : 0) + lyteSum * 2;
+    const need = [
+      [base, ''],
+      [lim.osm ? osm / lim.osm * 1000 : 0, `to keep osmolarity below ${lim.osm} mOsm/L (peripheral)`],
+      [lim.dex ? dexG / (lim.dex / 100) + lipidBagMl : 0, `to keep dextrose ≤ ${lim.dex}% (peripheral)`],
+      [res.lytes.k.day / lim.k * 1000, `to keep potassium ≤ ${lim.k} mEq/1000 mL (${line})`],
+    ].sort((x, y) => y[0] - x[0])[0];
+    return { add, stock, dexMl, base, osm, bagVol: need[0], swfiAuto: Math.max(0, need[0] - base), reason: need[0] > base + 1e-9 ? need[1] : '' };
+  };
+  for (let i = 0; i < 6; i++) {
+    v = build(caDay);
+    if (!hasP) break;
+    const capped = Math.min(caOrdered, lim.ca * v.bagVol / 1000);
+    if (Math.abs(capped - caDay) < 0.005) break;
+    caDay = capped;
+  }
+  res.add = v.add;
+  res.lytes.ca.ordered = caOrdered; res.lytes.ca.day = caDay; res.lytes.ca.perKgOrdered = res.lytes.ca.perKg; res.lytes.ca.perKg = caDay / w;
+  res.caCapped = hasP && caDay < caOrdered - 0.005;
+  res.dex.stock = v.stock; res.dex.ml = v.dexMl;
+  res.osmTotal = v.osm;
+  res.swfiAuto = v.swfiAuto; res.swfiExtra = extra; res.swfi = extra + v.swfiAuto; res.swfiReason = v.reason;
+  res.bagVol = v.bagVol; // main bag (includes lipid when in bag)
   res.finalVol = res.bagVol + (res.lipid.inBag ? 0 : res.lipid.ml);
   res.rate = res.bagVol / hours;
   res.lipidRate = res.lipid.inBag ? null : res.lipid.ml / hours;
   res.bags = Math.max(1, Math.round(n(t.bags) || 1));
+  res.kConc = res.bagVol ? res.lytes.k.day / (res.bagVol / 1000) : null;   // mEq per 1000 mL
+  if (res.caCapped) res.warnings.push(['warn', `Calcium reduced from ${caOrdered.toFixed(1)} to ${caDay.toFixed(1)} mEq: with phosphate in the bag the maximum is ${lim.ca} mEq/1000 mL (${line} line).`]);
+  if (!hasP && caOrdered > 0) res.warnings.push(['warn', 'No phosphate in this bag: calcium is given as ordered from the ASPEN table.']);
   if (allowance && res.finalVol > allowance + 0.5) {
-    if (res.swfiAuto > 0) res.errors.push(`For a PERIPHERAL line this order needs ${Math.round(res.finalVol)} mL (sterile water ${Math.round(res.swfiAuto)} mL added), which is more than the fluid allowance of ${Math.round(allowance)} mL. Use a central line, or lower the dextrose / electrolytes.`);
+    if (res.swfiAuto > 0) res.errors.push(`This order needs ${Math.round(res.finalVol)} mL (sterile water ${Math.round(res.swfiAuto)} mL added ${res.swfiReason}), which is more than the fluid allowance of ${Math.round(allowance)} mL. ${line === 'peripheral' ? 'Use a central line, or lower' : 'Lower'} the dextrose / potassium / electrolytes.`);
     else res.warnings.push(['bad', `The order needs ${Math.round(res.finalVol)} mL, more than the fluid allowance of ${Math.round(allowance)} mL. Choose a stronger dextrose stock or lower the doses.`]);
   }
 
@@ -233,8 +259,8 @@ export function computeTPN(t, ctx) {
   res.osmolarity = res.bagVol ? res.osmTotal / (res.bagVol / 1000) : null;
   const aqVol = res.bagVol - (res.lipid.inBag ? res.lipid.ml : 0);
   res.dexConcFinal = aqVol ? dexG / aqVol * 100 : null;
-  res.caConc = aqVol ? res.lytes.ca.day / (aqVol / 1000) : null; // mEq/L
-  res.pConc = aqVol ? res.lytes.p.day / (aqVol / 1000) : null;   // mmol/L
+  res.caConc = res.bagVol ? res.lytes.ca.day / (res.bagVol / 1000) : null; // mEq per 1000 mL of bag
+  res.pConc = res.bagVol ? res.lytes.p.day / (res.bagVol / 1000) : null;   // mmol per 1000 mL of bag
   res.line = line;
 
   // ---- Range checks (ASPEN) ----
@@ -256,7 +282,7 @@ export function computeTPN(t, ctx) {
   if (ctx.maintenance) res.volPct = res.finalVol / ctx.maintenance * 100;
   if (res.volPct > 120) res.warnings.push(['warn', `TPN volume is ${res.volPct.toFixed(0)}% of maintenance fluid (${Math.round(ctx.maintenance)} mL).`]);
   if (line === 'peripheral' && res.swfiAuto > 0) res.warnings.push(['warn', `Sterile water ${Math.round(res.swfiAuto)} mL added ${res.swfiReason}.`]);
-  if (line === 'central' && (res.osmolarity > 900 || res.dexConcFinal > 12.5)) res.warnings.push(['warn', `Osmolarity ${res.osmolarity.toFixed(0)} mOsm/L, dextrose ${res.dexConcFinal.toFixed(1)}%: central line only. Do not give peripherally.`]);
+  if (line === 'central' && (res.osmolarity > LINE_LIMITS.peripheral.osm || res.dexConcFinal > LINE_LIMITS.peripheral.dex)) res.warnings.push(['warn', `Osmolarity ${res.osmolarity.toFixed(0)} mOsm/L, dextrose ${res.dexConcFinal.toFixed(1)}%: central line only. Do not give peripherally.`]);
   res.warnings.push(['warn', 'Use caution with calcium and phosphate together (compatibility): check with pharmacy.']);
 
   // ---- Lab-based warnings ----

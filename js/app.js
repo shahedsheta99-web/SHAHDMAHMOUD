@@ -222,11 +222,14 @@ function viewPatient(p, tab, rest) {
   return head + body();
 }
 
+// Protein wording: one maximum target per age, or a range (DRI / renal restriction)
+const gkgText = (g) => (!g ? '' : g.single ? `${fmt(g.max, 2)} g/kg/day (maximum for age)` : `${fmt(g.min, 2)}–${fmt(g.max, 2)} g/kg/day`);
+const ptnRange = (pr) => (pr.min == null ? '' : pr.single ? `target ${fmt(pr.value)} g (±10%: ${fmt(pr.min)}–${fmt(pr.max)} g)` : `range ${fmt(pr.min)}–${fmt(pr.max)} g`);
 function needsCard(res, title = 'Nutrition requirements') {
   if (!res) return '';
   return `<div class="needs">
     <div class="need"><span>Energy</span><b>${fmt(res.energy.tee, 0)}</b><em>kcal/day</em><small>${res.energy.perKg ? fmt(res.energy.perKg, 0) + ' kcal/kg' : ''}</small></div>
-    <div class="need"><span>Protein${res.protein.renal ? ' · restricted' : ''}</span><b>${fmt(res.protein.value)}</b><em>g/day</em><small>${res.protein.min != null ? `range ${fmt(res.protein.min)}–${fmt(res.protein.max)} g` : ''}${res.protein.gkg ? ` · ${fmt(res.protein.gkg, 2)} g/kg` : ''}</small></div>
+    <div class="need"><span>Protein${res.protein.renal ? ' · restricted' : ''}</span><b>${fmt(res.protein.value)}</b><em>g/day</em><small>${res.protein.min != null && !res.protein.single ? ptnRange(res.protein) : ''}${res.protein.gkg ? ` · ${fmt(res.protein.gkg, 2)} g/kg` : ''}</small></div>
     <div class="need"><span>Fluid</span><b>${fmt(res.fluid.value, 0)}</b><em>mL/day</em><small>${res.fluid.perHour ? fmt(res.fluid.perHour, 0) + ' mL/h' : ''}</small></div>
   </div>`;
 }
@@ -313,7 +316,7 @@ function tabAssessment(p, aid) {
     </div></div>
 
     <div class="card"><h3>Protein</h3><div class="g3">
-      ${fld('Range', 'protein.guideline', pr.guideline, { type: 'select', options: [['aspen', 'By age: <1 y 2.5–3 · 1–10 y 1.5–2.5 · >10 y 0.8–2 g/kg'], ['dri', 'DRI (stable / maintenance)']], cls: 'span2' })}
+      ${fld('Range', 'protein.guideline', pr.guideline, { type: 'select', options: [['aspen', 'By age (maximum): <1 y 3 · 1–10 y 2.5 · >10 y 1.5 g/kg'], ['dri', 'DRI (stable / maintenance)']], cls: 'span2' })}
       ${fld('Weight used', 'protein.weightBasis', pr.weightBasis, { type: 'select', options: wOpts })}
       ${fld('Custom weight', 'protein.customWeight', pr.customWeight, { type: 'number', unit: 'kg', cls: 'cw' })}
       ${fld('Renal status', 'protein.renal', pr.renal || 'none', { type: 'select', options: C.RENAL_OPTIONS, cls: 'span2' })}
@@ -377,7 +380,7 @@ function assessResultsHTML(p, a) {
     <div class="calc small">
       <p><b>REE</b> = ${r.energy.ree ? `${h(r.energy.ree.text)} → <b>${fmt(r.energy.ree.value)}</b> kcal (W = ${fmt(r.energy.weight)} kg)` : 'enter sex, DOB, weight' + (a.energy?.equation === 'WH' ? ' and height' : '')}</p>
       <p><b>TEE</b> = REE × ${fmt(r.energy.activity, 2)} (activity) × ${fmt(r.energy.stress, 2)} (stress) = <b>${fmt(r.energy.teeCalc, 0)}</b> kcal${r.energy.overridden ? ` → override <b>${fmt(r.energy.tee, 0)}</b>` : ''}</p>
-      <p><b>Protein</b> = ${fmt(r.protein.gkg, 2)} g/kg × ${fmt(r.protein.weight)} kg = <b>${fmt(r.protein.calc)}</b> g${r.protein.overridden ? ` → override <b>${fmt(r.protein.value)}</b>` : ''} · range ${fmt(r.protein.min)}–${fmt(r.protein.max)} g/day (${fmt(r.protein.guide?.min, 2)}–${fmt(r.protein.guide?.max, 2)} g/kg)</p>
+      <p><b>Protein</b> = ${fmt(r.protein.gkg, 2)} g/kg × ${fmt(r.protein.weight)} kg = <b>${fmt(r.protein.calc)}</b> g${r.protein.overridden ? ` → override <b>${fmt(r.protein.value)}</b>` : ''} · ${h(r.protein.guide?.label || '')}: ${gkgText(r.protein.guide)}</p>
       <p><b>Fluid</b> = Holliday–Segar(${fmt(r.fluid.weight)} kg) ${fmt(r.fluid.hs, 0)} mL × ${fmt(r.fluid.percent, 0)}% = <b>${fmt(r.fluid.calc, 0)}</b> mL${r.fluid.overridden ? ` → override <b>${fmt(r.fluid.value, 0)}</b>` : ''}</p>
     </div>`;
 }
@@ -402,8 +405,9 @@ function updateAssessLive() {
     if (d) { form.querySelector('[name="protein.restrictMin"]').placeholder = d.min; form.querySelector('[name="protein.restrictMax"]').placeholder = d.max; }
   }
   const pr = r.protein;
-  $('#ptnGuide').innerHTML = g ? `<p class="muted">${h(g.label)}: <b>${fmt(g.min, 2)}–${fmt(g.max, 2)} g/kg/day</b>${pr.min != null ? ` = <b>${fmt(pr.min)}–${fmt(pr.max)} g/day</b> for ${fmt(pr.weight)} kg` : ''}</p>
-    ${pr.status === 'above' ? `<p class="pill bad">Chosen ${fmt(pr.gkg, 2)} g/kg is ABOVE the range</p>` : pr.status === 'below' ? `<p class="pill warn">Chosen ${fmt(pr.gkg, 2)} g/kg is BELOW the range</p>` : pr.status === 'within' ? '<p class="pill good">Within range</p>' : ''}
+  $('#ptnGuide').innerHTML = g ? `<p class="muted">${h(g.label)}: <b>${gkgText(g)}</b>${pr.weight ? ` = <b>${g.single ? fmt(g.max * pr.weight) + ' g/day' : fmt(g.min * pr.weight) + '–' + fmt(g.max * pr.weight) + ' g/day'}</b> for ${fmt(pr.weight)} kg` : ''}</p>
+    ${(() => { const w = g.single ? 'maximum' : 'range';
+      return pr.status === 'above' ? `<p class="pill bad">Chosen ${fmt(pr.gkg, 2)} g/kg is ABOVE the ${w}</p>` : pr.status === 'below' ? `<p class="pill warn">Chosen ${fmt(pr.gkg, 2)} g/kg is BELOW the ${w}</p>` : pr.status === 'within' ? `<p class="pill good">${g.single ? 'At the maximum for age' : 'Within range'}</p>` : ''; })()}
     ${renalOn ? '<p class="muted">Restricted range defaults: CKD 3 = 100–140 % DRI, CKD 4–5 = 100–120 % DRI (KDOQI 2008); AKI / other = 100–120 % DRI as a starting point. Type your own values to change them.</p>' : ''}`
     : '<p class="muted">Enter date of birth to see the recommended range.</p>';
   const rk = C.oncologyRisk(a.risk, r.pctIBW, a.albumin);
@@ -466,11 +470,11 @@ function tabFormula(p) {
     <div class="row gap wrap end"><label class="fld big" style="max-width:220px"><span>% of TEE from oral formula <em>%</em></span><input type="number" id="oralPct" step="any" inputmode="decimal" value="${h(pct)}"></label>
       <p class="small muted">Full needs: ${fmt(rFull.energy.tee, 0)} kcal · protein ${fmt(rFull.protein.min)}–${fmt(rFull.protein.max)} g. ${+pct < 100 ? `The other ${fmt(100 - pct, 0)}% (${fmt(rFull.energy.tee - kcal, 0)} kcal) comes from other sources (oral diet, TPN).` : ''}</p></div>
     <h4>Formula target (${fmt(pct, 0)}% of TEE)</h4>${needsCard(r)}
-    <p class="small muted">Age ${C.ageText(r.age)}. Products are filtered by age group. Products whose protein falls inside the protein range (${fmt(r.protein.min)}–${fmt(r.protein.max)} g) when they give the full energy need rank first${abn.length ? ', then those with the least of the electrolytes that are high in the labs' : ''}.</p>
+    <p class="small muted">Age ${C.ageText(r.age)}. Products are filtered by age group. Products whose protein is within the protein ${ptnRange(r.protein)} when they give the full energy need rank first${abn.length ? ', then those with the least of the electrolytes that are high in the labs' : ''}.</p>
     ${abn.length ? `<div class="alert ${abn.some(([, v]) => v === 'high') ? 'bad' : 'warn'}"><b>Abnormal electrolytes in the latest labs:</b> ${abn.map(([k, v]) => { const lk = ELECTROLYTES.find((e) => e[0] === k)[2]; return `${labName(lk)[1]} ${labs[lk].v} ${labName(lk)[2]} (${v === 'high' ? 'HIGH ↑' : 'LOW ↓'}, ${labs[lk].date === 'this sheet' ? '' : fdate(labs[lk].date)})`; }).join(' · ')}. The ranking prefers formulas with ${abn.map(([k, v]) => `${v === 'high' ? 'less' : 'more'} ${ELECTROLYTES.find((e) => e[0] === k)[1]}`).join(', ')}.</div>` : ''}
   </div>
   <div class="card"><h3>Recommended oral formulas</h3>
-    ${recs.length ? `<div class="tablewrap"><table class="tbl labs"><thead><tr><th>Product</th><th>Age gp.</th><th>Per serving</th><th>Servings/day for ${fmt(kcal, 0)} kcal</th><th>Scoops/day</th><th>Volume/day</th><th>Protein (range ${fmt(r.protein.min)}–${fmt(r.protein.max)} g)</th>${lyteCols.map(([, l]) => `<th>${l} mg/day</th>`).join('')}<th></th></tr></thead><tbody>${rows}</tbody></table></div>
+    ${recs.length ? `<div class="tablewrap"><table class="tbl labs"><thead><tr><th>Product</th><th>Age gp.</th><th>Per serving</th><th>Servings/day for ${fmt(kcal, 0)} kcal</th><th>Scoops/day</th><th>Volume/day</th><th>Protein (${ptnRange(r.protein)})</th>${lyteCols.map(([, l]) => `<th>${l} mg/day</th>`).join('')}<th></th></tr></thead><tbody>${rows}</tbody></table></div>
       <p class="small muted">"?" = electrolyte content not entered yet. Add it on the <a href="#/formulas">Formulas</a> page from the product label.</p>`
     : '<p class="muted">No product in the list matches this age group (or needs are not calculated yet).</p>'}
     <details><summary class="small">Products not suitable for this age / add-ons (${others.length})</summary>
@@ -519,7 +523,7 @@ function regimenTotalsHTML(items, r, labs = {}) {
   const anyLyte = ELECTROLYTES.some(([k]) => t.lytes[k] > 0);
   return `<table class="tbl compact"><thead><tr><th></th><th>Provided</th><th>Target</th><th>Status</th></tr></thead><tbody>
     <tr><td>Energy</td><td>${fmt(t.kcal, 0)} kcal</td><td>${fmt(r.energy.tee, 0)} kcal</td><td>${pct(t.kcal, r.energy.tee)}</td></tr>
-    <tr><td>Protein</td><td>${fmt(t.protein)} g</td><td>${fmt(r.protein.min)}–${fmt(r.protein.max)} g</td><td>${pIn}</td></tr>
+    <tr><td>Protein</td><td>${fmt(t.protein)} g</td><td>${r.protein.single ? `${fmt(r.protein.value)} g (±10%)` : `${fmt(r.protein.min)}–${fmt(r.protein.max)} g`}</td><td>${pIn}</td></tr>
     <tr><td>Formula volume</td><td>${fmt(t.volume, 0)} mL</td><td>${fmt(r.fluid.value, 0)} mL fluid</td><td>${pct(t.volume, r.fluid.value)}</td></tr>
     <tr><td>Scoops/day</td><td>${fmt(t.scoops, 0)}</td><td></td><td></td></tr></tbody></table>
     ${anyLyte || Object.keys(labs).length ? `<h4>Electrolytes from formula</h4><div class="tablewrap"><table class="tbl compact labs"><thead><tr><th></th><th>mg/day</th><th>mmol/day</th><th>mmol/kg/day</th><th>Latest lab</th></tr></thead><tbody>
@@ -671,9 +675,9 @@ function tpnOrderHTML(res, t) {
       <tr><th>Energy</th><td>Protein ${fmt(res.proteinKcal, 0)} + dextrose ${fmt(res.dex.kcal, 0)} + lipid ${fmt(res.lipid.kcal, 0)} = <b>${fmt(res.totalKcal, 0)} kcal</b> (target ${fmt(res.target, 0)} = ${fmt(res.pct, 0)}% of TEE)</td></tr>
       <tr><th>NPC : N</th><td>1 : ${fmt(res.npcN, 0)} (dextrose kcal only 1 : ${fmt(res.dexN, 0)})</td></tr>
       <tr><th>Osmolarity</th><td>${fmt(res.osmolarity, 0)} mOsm/L · final dextrose ${fmt(res.dexConcFinal, 1)}%</td></tr>
-      <tr><th>Line</th><td><span class="pill ${res.line === 'central' ? 'warn' : 'good'}">${res.line === 'central' ? 'CENTRAL line' : 'PERIPHERAL line'}</span> <small class="muted">${res.line === 'peripheral' ? 'limits ≤ 900 mOsm/L and dextrose ≤ 12.5% (ASPEN); sterile water added only if needed' : 'no sterile water added for osmolarity'}</small></td></tr>
+      <tr><th>Line</th><td><span class="pill ${res.line === 'central' ? 'warn' : 'good'}">${res.line === 'central' ? 'CENTRAL line' : 'PERIPHERAL line'}</span> <small class="muted">${res.line === 'peripheral' ? `osmolarity < ${res.lim.osm} mOsm/L, dextrose ≤ ${res.lim.dex}%, K ≤ ${res.lim.k} mEq/1000 mL, Ca ≤ ${res.lim.ca} mEq/1000 mL with phosphate; sterile water added only if needed` : `K ≤ ${res.lim.k} mEq/1000 mL, Ca ≤ ${res.lim.ca} mEq/1000 mL with phosphate; no water added for osmolarity`}</small></td></tr>
       <tr><th>Volume</th><td>${fmt(res.finalVol, 0)} mL${res.volTarget ? ` of ${fmt(res.volTarget, 0)} mL allowance` : ''} · ${fmt(res.volPct, 0)}% of maintenance</td></tr>
-      <tr><th>Ca / P in bag</th><td>${fmt(res.caConc, 1)} mEq/L Ca · ${fmt(res.pConc, 1)} mmol/L P</td></tr>
+      <tr><th>K / Ca / P in bag</th><td>K ${fmt(res.kConc, 1)} mEq/1000 mL <small class="muted">(max ${res.lim.k})</small> · Ca ${fmt(res.caConc, 1)} mEq/1000 mL${res.lytes.p.day > 0 ? ` <small class="muted">(max ${res.lim.ca} with phosphate)</small>` : ''} · P ${fmt(res.pConc, 1)} mmol/1000 mL${res.caCapped ? ` <span class="pill warn">Ca capped: ${fmt(res.lytes.ca.ordered, 1)} → ${fmt(res.lytes.ca.day, 1)} mEq</span>` : ''}</td></tr>
     </table>
     ${W.map(([c, m]) => `<div class="alert ${c}">${h(m)}</div>`).join('')}`;
 }
@@ -981,7 +985,7 @@ function reportHTML(p, sel) {
         <tr><th>Wt/age z</th><td>${fmt(r.z.wfa, 2)}</td><th>Ht/age z · BMI/age z</th><td>${fmt(r.z.hfa, 2)} · ${fmt(r.z.bfa, 2)}</td></tr>
         <tr><th>REE</th><td colspan="3">${r.energy.ree ? `${h(r.energy.ree.text)} = ${fmt(r.energy.ree.value)} kcal (wt ${fmt(r.energy.weight)} kg)` : '—'}</td></tr>
         <tr><th>TEE</th><td colspan="3">REE × ${fmt(r.energy.activity, 2)} × ${fmt(r.energy.stress, 2)} = ${fmt(r.energy.teeCalc, 0)} kcal${r.energy.overridden ? ` (final ${fmt(r.energy.tee, 0)})` : ''}</td></tr>
-        <tr><th>Protein</th><td colspan="3">${fmt(r.protein.gkg, 2)} g/kg × ${fmt(r.protein.weight)} kg = ${fmt(r.protein.calc)} g${r.protein.overridden ? ` (final ${fmt(r.protein.value)})` : ''} · range ${fmt(r.protein.min)}–${fmt(r.protein.max)} g/day (${h(r.protein.guide?.label || '')}: ${fmt(r.protein.guide?.min, 2)}–${fmt(r.protein.guide?.max, 2)} g/kg)</td></tr>
+        <tr><th>Protein</th><td colspan="3">${fmt(r.protein.gkg, 2)} g/kg × ${fmt(r.protein.weight)} kg = ${fmt(r.protein.calc)} g${r.protein.overridden ? ` (final ${fmt(r.protein.value)})` : ''} · ${h(r.protein.guide?.label || '')}: ${gkgText(r.protein.guide)}</td></tr>
         <tr><th>Fluid</th><td colspan="3">Holliday–Segar (${fmt(r.fluid.weight)} kg) × ${fmt(r.fluid.percent, 0)}% = ${fmt(r.fluid.calc, 0)} mL${r.fluid.overridden ? ` (final ${fmt(r.fluid.value, 0)})` : ''} · ${fmt(r.fluid.perHour, 0)} mL/h</td></tr>
         ${cn.length ? `<tr><th>Concerns</th><td colspan="3">${h(cn.join(', '))}</td></tr>` : ''}
         ${la.dietOrder ? `<tr><th>Diet order</th><td colspan="3" dir="auto">${nl2br(la.dietOrder)}</td></tr>` : ''}
