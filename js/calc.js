@@ -99,7 +99,8 @@ export const ACTIVITY_FACTORS = [1.0, 1.1, 1.2, 1.3, 1.4, 1.5];
 export const STRESS_FACTORS = [1.0, 1.1, 1.2, 1.3, 1.4, 1.5, 1.6, 1.7, 1.8, 1.95, 2.0, 2.25];
 
 // ---------- Protein ----------
-//  'aspen' (unit protocol, default):  < 1 y 2.5–3 g/kg · 1–10 y 1.5–2.5 g/kg · > 10 y 0.8–2 g/kg
+//  'aspen' (unit protocol, default): the MAXIMUM for age only — < 1 y 3 g/kg · 1–10 y 2.5 g/kg · > 10 y 1.5 g/kg
+//   (formula / regimen checks accept ±10 % around this target)
 //  'dri'  : DRI/RDA values for stable / healthy maintenance
 export function driProtein(ageYears) {
   if (ageYears < 0.5) return 1.52;
@@ -112,9 +113,9 @@ export function driProtein(ageYears) {
 export function proteinGuide(guideline, ageYears) {
   if (ageYears == null) return null;
   if (guideline === 'dri') { const d = driProtein(ageYears); return { min: d, max: d, label: 'DRI for age' }; }
-  if (ageYears < 1) return { min: 2.5, max: 3, label: 'Age < 1 y' };
-  if (ageYears <= 10) return { min: 1.5, max: 2.5, label: 'Age 1–10 y' };
-  return { min: 0.8, max: 2, label: 'Age > 10 y' };
+  if (ageYears < 1) return { min: 3, max: 3, single: true, label: 'Age < 1 y' };
+  if (ageYears <= 10) return { min: 2.5, max: 2.5, single: true, label: 'Age 1–10 y' };
+  return { min: 1.5, max: 1.5, single: true, label: 'Age > 10 y' };
 }
 
 //  Protein restriction in renal impairment. Default ranges (editable in the app):
@@ -187,7 +188,9 @@ export function computeAssessment(patient, a) {
   const gkg = num(p.gPerKg) ?? guide?.max ?? null;
   const proteinCalc = pW && gkg ? pW * gkg : null;
   const protein = num(p.override) ?? proteinCalc;
-  const pMin = pW && guide ? pW * guide.min : null, pMax = pW && guide ? pW * guide.max : null;
+  // single target: accept ±10 % around the protein ordered; range: the guide's min–max
+  const pMin = guide?.single ? (protein != null ? protein * 0.9 : null) : (pW && guide ? pW * guide.min : null);
+  const pMax = guide?.single ? (protein != null ? protein * 1.1 : null) : (pW && guide ? pW * guide.max : null);
   const pStatus = gkg == null || !guide ? null : gkg < guide.min - 1e-9 ? 'below' : gkg > guide.max + 1e-9 ? 'above' : 'within';
   // Fluid
   const fW = pickWeight(f.weightBasis || 'actual', weights, f.customWeight);
@@ -201,7 +204,7 @@ export function computeAssessment(patient, a) {
     pctIBW: actual && ideal ? (actual / ideal) * 100 : null,
     wtChange: actual && num(a.usualWeight) ? ((actual - num(a.usualWeight)) / num(a.usualWeight)) * 100 : null,
     energy: { weight: eW, ree, activity: act, stress: str, teeCalc, tee, perKg: tee && eW ? tee / eW : null, overridden: num(e.override) != null },
-    protein: { weight: pW, guide, gkg, calc: proteinCalc, value: protein, min: pMin, max: pMax, status: pStatus, renal, overridden: num(p.override) != null },
+    protein: { weight: pW, guide, gkg, calc: proteinCalc, value: protein, min: pMin, max: pMax, single: !!guide?.single, status: pStatus, renal, overridden: num(p.override) != null },
     fluid: { weight: fW, hs, percent: pct, calc: fluidCalc, value: fluid, perHour: fluid ? fluid / 24 : null, overridden: num(f.override) != null },
     z: growthZ(patient.sex, ageM, actual, height, b),
   };

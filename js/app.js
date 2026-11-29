@@ -3,10 +3,12 @@
 // =====================================================================
 import { store, newId } from './store.js';
 import * as C from './calc.js';
-import { DEFAULT_FORMULAS, ELECTROLYTES, formulas, setCustomFormulas, isCustomized, ageLabel, formulaById, fitsAge, recommendFormulas, regimenTotals } from './formulas.js';
+import { DEFAULT_FORMULAS, ELECTROLYTES, formulas, allFormulas, FORMULA_DATA_DATE, latestDataList, outdatedProducts, setCustomFormulas, isCustomized, ageLabel, formulaById, fitsAge, recommendFormulas, regimenTotals } from './formulas.js';
 import { LABS, labFlag } from './labs.js';
 import { growthChart, trendChart } from './charts.js';
 import * as TPN from './tpn.js';
+import { icon } from './icons.js';
+import { parseImport } from './importer.js';
 
 // ---------------- tiny helpers ----------------
 const $ = (s, el = document) => el.querySelector(s);
@@ -117,6 +119,8 @@ function render() {
   try {
     if (view === 'list') html = viewList();
     else if (view === 'new') html = viewPatientForm(blankPatient(), true);
+    else if (view === 'admit') html = viewAdmit();
+    else if (view === 'import') html = viewImport(parts[1], parts[2]);
     else if (view === 'formulas') html = viewFormulas(parts);
     else if (view === 'settings') html = viewSettings();
     else if (view === 'p') {
@@ -165,7 +169,7 @@ function viewList() {
     const tot = lp ? (+lp.s1 || 0) + (+lp.s2 || 0) + (+lp.s3 || 0) + (+lp.s4 || 0) : null;
     const risk = C.pymsRisk(tot);
     return `<a class="pcard" href="#/p/${p.id}">
-      <div class="pc-top"><strong dir="auto">${h(p.name || 'Unnamed')}</strong>
+      <div class="pc-top"><span class="avatar sm">${h(initials(p.name))}</span><strong dir="auto">${h(p.name || 'Unnamed')}</strong>${p.source ? `<span class="pill src">${h(p.source)}</span>` : ''}
         ${p.status === 'discharged' ? '<span class="pill">Discharged</span>' : ''}
         ${risk ? `<span class="pill ${risk.cls}">PYMS ${tot}</span>` : ''}</div>
       <div class="small muted">${h(p.mrn ? 'MRN ' + p.mrn + ' · ' : '')}${p.sex === 'F' ? 'Female' : p.sex === 'M' ? 'Male' : ''} · ${C.ageText(a)} ${p.ward ? '· ' + h(p.ward) : ''}</div>
@@ -176,9 +180,9 @@ function viewList() {
   return `<div class="toolbar">
       <input type="search" id="search" placeholder="Search name, MRN, diagnosis…" value="${h(settings.search || '')}">
       <select id="filter">${[['active', 'Active'], ['discharged', 'Discharged'], ['all', 'All']].map(([v, l]) => `<option value="${v}" ${v === filter ? 'selected' : ''}>${l}</option>`).join('')}</select>
-      <a class="btn" href="#/new">+ New patient</a>
+      <a class="btn" href="#/admit">${icon('userPlus')} Admit patient</a>
     </div>
-    <div class="grid-cards">${cards || `<div class="card muted">No patients yet. Tap <b>+ New patient</b> to create a patient file.</div>`}</div>`;
+    <div class="grid-cards">${cards || `<div class="card empty">${icon('users', 34)}<p><b>No patients yet</b></p><p class="muted small">Tap <b>Admit patient</b> to create a patient file: manually, from the HIS or from NCI orders.</p></div>`}</div>`;
 }
 
 // ---------------- patient demographics form ----------------
@@ -206,14 +210,18 @@ function viewPatientForm(p, isNew) {
 const TABS = [['overview', 'Overview'], ['assessment', 'Assessment'], ['pyms', 'PYMS'], ['growth', 'Growth'], ['formula', 'Formula'],
   ['followup', 'Follow-up'], ['tpn', 'TPN'], ['discharge', 'Discharge'], ['print', 'Print']];
 
+const TAB_ICONS = { overview: 'home', assessment: 'calc', pyms: 'shield', growth: 'growth', formula: 'bottle', followup: 'calendar', tpn: 'drip', discharge: 'exit', print: 'print' };
+const initials = (name) => String(name || '?').trim().split(/\s+/).slice(0, 2).map((w) => w[0] || '').join('').toUpperCase() || '?';
 function viewPatient(p, tab, rest) {
   const a = C.ageAt(p.dob);
-  const head = `<div class="phead">
-    <div><a href="#/" class="small">← Patients</a>
-      <h2 dir="auto">${h(p.name || 'Unnamed')} ${p.status === 'discharged' ? '<span class="pill">Discharged</span>' : ''}</h2>
-      <div class="small muted">${p.mrn ? 'MRN ' + h(p.mrn) + ' · ' : ''}${p.sex === 'F' ? 'Female' : 'Male'} · ${C.ageText(a)} · DOB ${fdate(p.dob)} ${p.ward ? '· ' + h(p.ward) : ''} ${p.diagnosis ? '· <span dir="auto">' + h(p.diagnosis) + '</span>' : ''}</div>
-    </div></div>
-    <nav class="tabs no-print">${TABS.map(([k, l]) => `<a href="#/p/${p.id}/${k}" class="${k === tab ? 'on' : ''}">${l}</a>`).join('')}</nav>`;
+  const chip = (lbl, val) => (val ? `<span class="pchip"><em>${lbl}</em> <span dir="auto">${h(val)}</span></span>` : '');
+  const head = `<a href="#/" class="small back no-print">← Patients</a>
+    <div class="phead">
+      <span class="avatar">${h(initials(p.name))}</span>
+      <div class="phead-main"><h2 dir="auto">${h(p.name || 'Unnamed')} ${p.status === 'discharged' ? '<span class="pill">Discharged</span>' : ''}${p.source ? ` <span class="pill src">from ${h(p.source)}</span>` : ''}</h2>
+        <div class="pchips">${chip('MRN', p.mrn)}${chip('Sex', p.sex === 'F' ? 'Female' : p.sex === 'M' ? 'Male' : '')}${chip('Age', C.ageText(a))}${chip('DOB', fdate(p.dob))}${chip('Ward', p.ward)}${chip('Dx', p.diagnosis)}</div>
+      </div></div>
+    <nav class="tabs no-print">${TABS.map(([k, l]) => `<a href="#/p/${p.id}/${k}" class="${k === tab ? 'on' : ''}">${icon(TAB_ICONS[k], 16)}<span>${l}</span></a>`).join('')}</nav>`;
   const body = {
     overview: () => tabOverview(p), edit: () => viewPatientForm(p, false), assessment: () => tabAssessment(p, rest[0]),
     formula: () => tabFormula(p, rest[0]), tpn: () => tabTPN(p, rest[0]), growth: () => tabGrowth(p), pyms: () => tabPyms(p, rest[0]),
@@ -222,11 +230,14 @@ function viewPatient(p, tab, rest) {
   return head + body();
 }
 
+// Protein wording: one maximum target per age, or a range (DRI / renal restriction)
+const gkgText = (g) => (!g ? '' : g.single ? `${fmt(g.max, 2)} g/kg/day (maximum for age)` : `${fmt(g.min, 2)}–${fmt(g.max, 2)} g/kg/day`);
+const ptnRange = (pr) => (pr.min == null ? '' : pr.single ? `target ${fmt(pr.value)} g (±10%: ${fmt(pr.min)}–${fmt(pr.max)} g)` : `range ${fmt(pr.min)}–${fmt(pr.max)} g`);
 function needsCard(res, title = 'Nutrition requirements') {
   if (!res) return '';
   return `<div class="needs">
     <div class="need"><span>Energy</span><b>${fmt(res.energy.tee, 0)}</b><em>kcal/day</em><small>${res.energy.perKg ? fmt(res.energy.perKg, 0) + ' kcal/kg' : ''}</small></div>
-    <div class="need"><span>Protein${res.protein.renal ? ' · restricted' : ''}</span><b>${fmt(res.protein.value)}</b><em>g/day</em><small>${res.protein.min != null ? `range ${fmt(res.protein.min)}–${fmt(res.protein.max)} g` : ''}${res.protein.gkg ? ` · ${fmt(res.protein.gkg, 2)} g/kg` : ''}</small></div>
+    <div class="need"><span>Protein${res.protein.renal ? ' · restricted' : ''}</span><b>${fmt(res.protein.value)}</b><em>g/day</em><small>${res.protein.min != null && !res.protein.single ? ptnRange(res.protein) : ''}${res.protein.gkg ? ` · ${fmt(res.protein.gkg, 2)} g/kg` : ''}</small></div>
     <div class="need"><span>Fluid</span><b>${fmt(res.fluid.value, 0)}</b><em>mL/day</em><small>${res.fluid.perHour ? fmt(res.fluid.perHour, 0) + ' mL/h' : ''}</small></div>
   </div>`;
 }
@@ -313,7 +324,7 @@ function tabAssessment(p, aid) {
     </div></div>
 
     <div class="card"><h3>Protein</h3><div class="g3">
-      ${fld('Range', 'protein.guideline', pr.guideline, { type: 'select', options: [['aspen', 'By age: <1 y 2.5–3 · 1–10 y 1.5–2.5 · >10 y 0.8–2 g/kg'], ['dri', 'DRI (stable / maintenance)']], cls: 'span2' })}
+      ${fld('Range', 'protein.guideline', pr.guideline, { type: 'select', options: [['aspen', 'By age (maximum): <1 y 3 · 1–10 y 2.5 · >10 y 1.5 g/kg'], ['dri', 'DRI (stable / maintenance)']], cls: 'span2' })}
       ${fld('Weight used', 'protein.weightBasis', pr.weightBasis, { type: 'select', options: wOpts })}
       ${fld('Custom weight', 'protein.customWeight', pr.customWeight, { type: 'number', unit: 'kg', cls: 'cw' })}
       ${fld('Renal status', 'protein.renal', pr.renal || 'none', { type: 'select', options: C.RENAL_OPTIONS, cls: 'span2' })}
@@ -377,7 +388,7 @@ function assessResultsHTML(p, a) {
     <div class="calc small">
       <p><b>REE</b> = ${r.energy.ree ? `${h(r.energy.ree.text)} → <b>${fmt(r.energy.ree.value)}</b> kcal (W = ${fmt(r.energy.weight)} kg)` : 'enter sex, DOB, weight' + (a.energy?.equation === 'WH' ? ' and height' : '')}</p>
       <p><b>TEE</b> = REE × ${fmt(r.energy.activity, 2)} (activity) × ${fmt(r.energy.stress, 2)} (stress) = <b>${fmt(r.energy.teeCalc, 0)}</b> kcal${r.energy.overridden ? ` → override <b>${fmt(r.energy.tee, 0)}</b>` : ''}</p>
-      <p><b>Protein</b> = ${fmt(r.protein.gkg, 2)} g/kg × ${fmt(r.protein.weight)} kg = <b>${fmt(r.protein.calc)}</b> g${r.protein.overridden ? ` → override <b>${fmt(r.protein.value)}</b>` : ''} · range ${fmt(r.protein.min)}–${fmt(r.protein.max)} g/day (${fmt(r.protein.guide?.min, 2)}–${fmt(r.protein.guide?.max, 2)} g/kg)</p>
+      <p><b>Protein</b> = ${fmt(r.protein.gkg, 2)} g/kg × ${fmt(r.protein.weight)} kg = <b>${fmt(r.protein.calc)}</b> g${r.protein.overridden ? ` → override <b>${fmt(r.protein.value)}</b>` : ''} · ${h(r.protein.guide?.label || '')}: ${gkgText(r.protein.guide)}</p>
       <p><b>Fluid</b> = Holliday–Segar(${fmt(r.fluid.weight)} kg) ${fmt(r.fluid.hs, 0)} mL × ${fmt(r.fluid.percent, 0)}% = <b>${fmt(r.fluid.calc, 0)}</b> mL${r.fluid.overridden ? ` → override <b>${fmt(r.fluid.value, 0)}</b>` : ''}</p>
     </div>`;
 }
@@ -402,8 +413,9 @@ function updateAssessLive() {
     if (d) { form.querySelector('[name="protein.restrictMin"]').placeholder = d.min; form.querySelector('[name="protein.restrictMax"]').placeholder = d.max; }
   }
   const pr = r.protein;
-  $('#ptnGuide').innerHTML = g ? `<p class="muted">${h(g.label)}: <b>${fmt(g.min, 2)}–${fmt(g.max, 2)} g/kg/day</b>${pr.min != null ? ` = <b>${fmt(pr.min)}–${fmt(pr.max)} g/day</b> for ${fmt(pr.weight)} kg` : ''}</p>
-    ${pr.status === 'above' ? `<p class="pill bad">Chosen ${fmt(pr.gkg, 2)} g/kg is ABOVE the range</p>` : pr.status === 'below' ? `<p class="pill warn">Chosen ${fmt(pr.gkg, 2)} g/kg is BELOW the range</p>` : pr.status === 'within' ? '<p class="pill good">Within range</p>' : ''}
+  $('#ptnGuide').innerHTML = g ? `<p class="muted">${h(g.label)}: <b>${gkgText(g)}</b>${pr.weight ? ` = <b>${g.single ? fmt(g.max * pr.weight) + ' g/day' : fmt(g.min * pr.weight) + '–' + fmt(g.max * pr.weight) + ' g/day'}</b> for ${fmt(pr.weight)} kg` : ''}</p>
+    ${(() => { const w = g.single ? 'maximum' : 'range';
+      return pr.status === 'above' ? `<p class="pill bad">Chosen ${fmt(pr.gkg, 2)} g/kg is ABOVE the ${w}</p>` : pr.status === 'below' ? `<p class="pill warn">Chosen ${fmt(pr.gkg, 2)} g/kg is BELOW the ${w}</p>` : pr.status === 'within' ? `<p class="pill good">${g.single ? 'At the maximum for age' : 'Within range'}</p>` : ''; })()}
     ${renalOn ? '<p class="muted">Restricted range defaults: CKD 3 = 100–140 % DRI, CKD 4–5 = 100–120 % DRI (KDOQI 2008); AKI / other = 100–120 % DRI as a starting point. Type your own values to change them.</p>' : ''}`
     : '<p class="muted">Enter date of birth to see the recommended range.</p>';
   const rk = C.oncologyRisk(a.risk, r.pctIBW, a.albumin);
@@ -466,11 +478,11 @@ function tabFormula(p) {
     <div class="row gap wrap end"><label class="fld big" style="max-width:220px"><span>% of TEE from oral formula <em>%</em></span><input type="number" id="oralPct" step="any" inputmode="decimal" value="${h(pct)}"></label>
       <p class="small muted">Full needs: ${fmt(rFull.energy.tee, 0)} kcal · protein ${fmt(rFull.protein.min)}–${fmt(rFull.protein.max)} g. ${+pct < 100 ? `The other ${fmt(100 - pct, 0)}% (${fmt(rFull.energy.tee - kcal, 0)} kcal) comes from other sources (oral diet, TPN).` : ''}</p></div>
     <h4>Formula target (${fmt(pct, 0)}% of TEE)</h4>${needsCard(r)}
-    <p class="small muted">Age ${C.ageText(r.age)}. Products are filtered by age group. Products whose protein falls inside the protein range (${fmt(r.protein.min)}–${fmt(r.protein.max)} g) when they give the full energy need rank first${abn.length ? ', then those with the least of the electrolytes that are high in the labs' : ''}.</p>
+    <p class="small muted">Age ${C.ageText(r.age)}. Products are filtered by age group. Products whose protein is within the protein ${ptnRange(r.protein)} when they give the full energy need rank first${abn.length ? ', then those with the least of the electrolytes that are high in the labs' : ''}.</p>
     ${abn.length ? `<div class="alert ${abn.some(([, v]) => v === 'high') ? 'bad' : 'warn'}"><b>Abnormal electrolytes in the latest labs:</b> ${abn.map(([k, v]) => { const lk = ELECTROLYTES.find((e) => e[0] === k)[2]; return `${labName(lk)[1]} ${labs[lk].v} ${labName(lk)[2]} (${v === 'high' ? 'HIGH ↑' : 'LOW ↓'}, ${labs[lk].date === 'this sheet' ? '' : fdate(labs[lk].date)})`; }).join(' · ')}. The ranking prefers formulas with ${abn.map(([k, v]) => `${v === 'high' ? 'less' : 'more'} ${ELECTROLYTES.find((e) => e[0] === k)[1]}`).join(', ')}.</div>` : ''}
   </div>
   <div class="card"><h3>Recommended oral formulas</h3>
-    ${recs.length ? `<div class="tablewrap"><table class="tbl labs"><thead><tr><th>Product</th><th>Age gp.</th><th>Per serving</th><th>Servings/day for ${fmt(kcal, 0)} kcal</th><th>Scoops/day</th><th>Volume/day</th><th>Protein (range ${fmt(r.protein.min)}–${fmt(r.protein.max)} g)</th>${lyteCols.map(([, l]) => `<th>${l} mg/day</th>`).join('')}<th></th></tr></thead><tbody>${rows}</tbody></table></div>
+    ${recs.length ? `<div class="tablewrap"><table class="tbl labs"><thead><tr><th>Product</th><th>Age gp.</th><th>Per serving</th><th>Servings/day for ${fmt(kcal, 0)} kcal</th><th>Scoops/day</th><th>Volume/day</th><th>Protein (${ptnRange(r.protein)})</th>${lyteCols.map(([, l]) => `<th>${l} mg/day</th>`).join('')}<th></th></tr></thead><tbody>${rows}</tbody></table></div>
       <p class="small muted">"?" = electrolyte content not entered yet. Add it on the <a href="#/formulas">Formulas</a> page from the product label.</p>`
     : '<p class="muted">No product in the list matches this age group (or needs are not calculated yet).</p>'}
     <details><summary class="small">Products not suitable for this age / add-ons (${others.length})</summary>
@@ -519,7 +531,7 @@ function regimenTotalsHTML(items, r, labs = {}) {
   const anyLyte = ELECTROLYTES.some(([k]) => t.lytes[k] > 0);
   return `<table class="tbl compact"><thead><tr><th></th><th>Provided</th><th>Target</th><th>Status</th></tr></thead><tbody>
     <tr><td>Energy</td><td>${fmt(t.kcal, 0)} kcal</td><td>${fmt(r.energy.tee, 0)} kcal</td><td>${pct(t.kcal, r.energy.tee)}</td></tr>
-    <tr><td>Protein</td><td>${fmt(t.protein)} g</td><td>${fmt(r.protein.min)}–${fmt(r.protein.max)} g</td><td>${pIn}</td></tr>
+    <tr><td>Protein</td><td>${fmt(t.protein)} g</td><td>${r.protein.single ? `${fmt(r.protein.value)} g (±10%)` : `${fmt(r.protein.min)}–${fmt(r.protein.max)} g`}</td><td>${pIn}</td></tr>
     <tr><td>Formula volume</td><td>${fmt(t.volume, 0)} mL</td><td>${fmt(r.fluid.value, 0)} mL fluid</td><td>${pct(t.volume, r.fluid.value)}</td></tr>
     <tr><td>Scoops/day</td><td>${fmt(t.scoops, 0)}</td><td></td><td></td></tr></tbody></table>
     ${anyLyte || Object.keys(labs).length ? `<h4>Electrolytes from formula</h4><div class="tablewrap"><table class="tbl compact labs"><thead><tr><th></th><th>mg/day</th><th>mmol/day</th><th>mmol/kg/day</th><th>Latest lab</th></tr></thead><tbody>
@@ -671,9 +683,9 @@ function tpnOrderHTML(res, t) {
       <tr><th>Energy</th><td>Protein ${fmt(res.proteinKcal, 0)} + dextrose ${fmt(res.dex.kcal, 0)} + lipid ${fmt(res.lipid.kcal, 0)} = <b>${fmt(res.totalKcal, 0)} kcal</b> (target ${fmt(res.target, 0)} = ${fmt(res.pct, 0)}% of TEE)</td></tr>
       <tr><th>NPC : N</th><td>1 : ${fmt(res.npcN, 0)} (dextrose kcal only 1 : ${fmt(res.dexN, 0)})</td></tr>
       <tr><th>Osmolarity</th><td>${fmt(res.osmolarity, 0)} mOsm/L · final dextrose ${fmt(res.dexConcFinal, 1)}%</td></tr>
-      <tr><th>Line</th><td><span class="pill ${res.line === 'central' ? 'warn' : 'good'}">${res.line === 'central' ? 'CENTRAL line' : 'PERIPHERAL line'}</span> <small class="muted">${res.line === 'peripheral' ? 'limits ≤ 900 mOsm/L and dextrose ≤ 12.5% (ASPEN); sterile water added only if needed' : 'no sterile water added for osmolarity'}</small></td></tr>
+      <tr><th>Line</th><td><span class="pill ${res.line === 'central' ? 'warn' : 'good'}">${res.line === 'central' ? 'CENTRAL line' : 'PERIPHERAL line'}</span> <small class="muted">${res.line === 'peripheral' ? `osmolarity < ${res.lim.osm} mOsm/L, dextrose ≤ ${res.lim.dex}%, K ≤ ${res.lim.k} mEq/1000 mL, Ca ≤ ${res.lim.ca} mEq/1000 mL with phosphate; sterile water added only if needed` : `K ≤ ${res.lim.k} mEq/1000 mL, Ca ≤ ${res.lim.ca} mEq/1000 mL with phosphate; no water added for osmolarity`}</small></td></tr>
       <tr><th>Volume</th><td>${fmt(res.finalVol, 0)} mL${res.volTarget ? ` of ${fmt(res.volTarget, 0)} mL allowance` : ''} · ${fmt(res.volPct, 0)}% of maintenance</td></tr>
-      <tr><th>Ca / P in bag</th><td>${fmt(res.caConc, 1)} mEq/L Ca · ${fmt(res.pConc, 1)} mmol/L P</td></tr>
+      <tr><th>K / Ca / P in bag</th><td>K ${fmt(res.kConc, 1)} mEq/1000 mL <small class="muted">(max ${res.lim.k})</small> · Ca ${fmt(res.caConc, 1)} mEq/1000 mL${res.lytes.p.day > 0 ? ` <small class="muted">(max ${res.lim.ca} with phosphate)</small>` : ''} · P ${fmt(res.pConc, 1)} mmol/1000 mL${res.caCapped ? ` <span class="pill warn">Ca capped: ${fmt(res.lytes.ca.ordered, 1)} → ${fmt(res.lytes.ca.day, 1)} mEq</span>` : ''}</td></tr>
     </table>
     ${W.map(([c, m]) => `<div class="alert ${c}">${h(m)}</div>`).join('')}`;
 }
@@ -691,13 +703,89 @@ function updateTPNLive() {
   const hint = (k, txt) => { const el = form.querySelector(`[data-hint="${k}"]`); if (el) el.textContent = txt; };
   if (m) {
     const st = { init: 'initiation', adv: 'advancing', goal: 'goal' }[res.stage];
-    hint('protein', `ASPEN ${st}: ${res.ranges.protein.join('–')} g/kg/day${m.protein.max ? ` (max ${m.protein.max})` : ''}`);
+    hint('protein', `ASPEN ${st}: ${res.ranges.protein.join('–')} g/kg/day${m.protein.max ? ` (max ${m.protein.max})` : ''}. ${res.aa.info}${res.aa.na ? ` · gives ${res.aa.na.toFixed(1)} mEq Na` : ''}`);
     hint('lipid', `ASPEN ${st}: ${res.ranges.lipid.join('–')} g/kg/day; advance by ${m.lipid.adv.join('–')} g/kg/day`);
     hint('gir', `ASPEN ${st}: GIR ${res.ranges.gir.join('–')} mg/kg/min; advance by ${m.gir.adv.join('–')}/day${m.gir.max ? `; max ${m.gir.max}` : ''}`);
     TPN.LYTE_INFO.forEach(([k, , u]) => hint('lyte-' + k, `ASPEN ${res.lytes[k].range.text} (${u})${ctx.labs[{ ca: 'tca', p: 'po4' }[k] || k] ? ` · lab ${ctx.labs[{ ca: 'tca', p: 'po4' }[k] || k].v} ${flagText(labFlag({ ca: 'tca', p: 'po4' }[k] || k, ctx.labs[{ ca: 'tca', p: 'po4' }[k] || k].v))}` : ''}`));
     const tr = TPN.traceRef(res.w, t.preterm);
     $('#tpnMicroRef').innerHTML = `ASPEN multivitamin (MVI pediatric): ${TPN.mviRef(res.w)} mL/day. ASPEN trace elements, ${tr.label}: Zn ${tr.zn}, Cu ${tr.cu}, Mn ${tr.mn}, Cr ${tr.cr}, Se ${tr.se}${tr.calc ? ` = Zn ${fmt(tr.calc.zn, 0)}, Cu ${fmt(tr.calc.cu, 0)}, Mn ${fmt(tr.calc.mn, 0)}, Se ${fmt(tr.calc.se, 0)} mcg/day` : ''}. Defaults: Soluvit 1 mL/kg (max 10), Vitalipid infant 4 mL/kg (max 10) or adult 10 mL from 11 y, Addamel 0.1 mL/kg. Check against your product leaflets.`;
   }
+}
+
+// =====================================================================
+//  ADMISSION (manual / HIS / NCI orders) and LAB IMPORT
+// =====================================================================
+const SOURCES = { his: ['HIS', 'Hospital Information System', 'hospital'], nci: ['NCI orders', 'NCI orders app', 'clipboard'] };
+function viewAdmit() {
+  const card = (href, ic, title, text) => `<a class="admit-card" href="${href}"><span class="admit-ico">${icon(ic, 30)}</span><b>${title}</b><span class="small muted">${text}</span></a>`;
+  return `<div class="card"><h2>${icon('userPlus', 22)} Admit patient</h2><p class="muted">Choose where the patient's details come from.</p>
+    <div class="admit-grid">
+      ${card('#/new', 'pen', 'Manual entry', 'Type the patient profile yourself.')}
+      ${card('#/import/his', 'hospital', 'From HIS', 'Paste the patient profile and labs copied from the HIS, or upload an exported file.')}
+      ${card('#/import/nci', 'clipboard', 'From NCI orders', 'Paste or upload the patient profile and labs exported from NCI orders.')}
+    </div>
+    <p class="small muted">A direct connection to the HIS or NCI orders needs access from the hospital IT department or the NCI orders owner. Until then, copy or export the data there and paste or upload it here. You check everything before it is saved.</p></div>`;
+}
+function viewImport(src, pid) {
+  const s = SOURCES[src] || SOURCES.his; const p = pid ? getP(pid) : null;
+  const d = state.importDraft && state.importDraft.src === src && state.importDraft.pid === (pid || null) ? state.importDraft : null;
+  const back = p ? `#/p/${p.id}/followup` : '#/admit';
+  let html = `<div class="card"><a href="${back}" class="small">← Back</a>
+    <h2>${icon(s[2], 22)} ${p ? `Import labs from ${s[0]}` : `Admit from ${s[0]}`}</h2>
+    ${p ? `<p class="muted">Patient: <b dir="auto">${h(p.name)}</b>${p.mrn ? ' · MRN ' + h(p.mrn) : ''}. The labs will be added as a new follow-up entry.</p>` : ''}
+    <ol class="small muted steps"><li>In the ${s[1]}, open the patient and copy the profile and lab results (or export them as a file).</li><li>Paste here or upload the file, then tap <b>Read data</b>.</li><li>Check and correct the values, then save.</li></ol>
+    <textarea id="importText" rows="8" dir="auto" placeholder="Paste here, e.g.&#10;Name: Test Patient&#10;Hospital No: 12345&#10;Date of birth: 01/06/2018&#10;Sex: Male&#10;Na 136&#10;K 5.6&#10;Urea 79">${h(d?.text || '')}</textarea>
+    <div class="row gap wrap"><button class="btn" data-action="importRead">${icon('check')} Read data</button>
+      <label class="btn ghost">${icon('upload')} Upload file<input type="file" id="importFile2" accept=".json,.csv,.txt,text/plain,application/json,text/csv" hidden></label></div></div>`;
+  if (d?.result) {
+    const r = d.result, pr = r.profile || {};
+    const found = Object.keys(r.labs || {}).length;
+    html += `<form id="importForm" class="card" data-src="${src}" data-pid="${p ? p.id : ''}">
+      <h3>Check before saving</h3>
+      ${!p ? `<div class="g3">
+        ${fld('Patient name', 'name', pr.name, { req: true, cls: 'span2' })}${fld('Hospital no. / MRN', 'mrn', pr.mrn)}
+        ${fld('Sex', 'sex', pr.sex, { type: 'select', req: true, options: [['', '— select —'], ['M', 'Male'], ['F', 'Female']] })}
+        ${fld('Date of birth' + (pr.dobApprox ? ' (approx. from age)' : ''), 'dob', pr.dob, { type: 'date', req: true })}
+        ${fld('Admission date', 'admissionDate', today(), { type: 'date' })}
+        ${fld('Ward / Room', 'ward', pr.ward)}${fld('Diagnosis', 'diagnosis', pr.diagnosis, { cls: 'span2' })}
+        ${fld('Weight', 'weight', pr.weight, { type: 'number', unit: 'kg' })}${fld('Height', 'height', pr.height, { type: 'number', unit: 'cm' })}
+      </div>` : ''}
+      <h4>Lab results ${found ? `(${found} recognised)` : '(none recognised: type them below or check the pasted text)'}</h4>
+      ${fld('Lab date', 'labDate', r.labDate || today(), { type: 'date' })}
+      <div class="g5 labsgrid">${LABS.filter(([k]) => r.labs?.[k] != null || d.showAll).map(([k, l, u, lo, hi]) => { const v = r.labs?.[k] ?? ''; const fl = labFlag(k, v);
+        return `<label class="fld lab"><span>${l} <em>${u}</em></span><input type="number" step="any" inputmode="decimal" name="labs.${k}" value="${h(v)}" class="${fl}"><small class="muted">${lo != null || hi != null ? `${lo ?? ''}–${hi ?? ''}` : ''} <b class="flagtxt ${fl}">${flagText(fl)}</b></small></label>`; }).join('')}</div>
+      ${!d.showAll ? '<button type="button" class="btn sm ghost" data-action="importShowAll">Show all lab boxes</button>' : ''}
+      <div class="savebar no-print"><button class="btn">${icon('check')} ${p ? 'Add labs to patient file' : 'Admit patient'}</button><a class="btn ghost" href="${back}">Cancel</a></div>
+    </form>`;
+  }
+  return html;
+}
+function importRead() {
+  const route0 = route().parts; const src = route0[1], pid = route0[2] || null;
+  const text = $('#importText').value;
+  state.importDraft = { src, pid, text, result: parseImport(text), showAll: false };
+  render(); setTimeout(() => $('#importForm')?.scrollIntoView({ behavior: 'smooth' }), 50);
+}
+async function saveImport(form, d) {
+  const src = form.dataset.src, label = (SOURCES[src] || SOURCES.his)[0];
+  const labs = {}; Object.entries(d.labs || {}).forEach(([k, v]) => { if (v !== '' && v != null) labs[k] = v; });
+  const fu = Object.keys(labs).length ? { id: newId(), date: d.labDate || today(), labs, events: `Labs imported from ${label}`, regimen: { items: [] }, vitals: {} } : null;
+  let p;
+  if (form.dataset.pid) p = JSON.parse(JSON.stringify(getP(form.dataset.pid)));
+  else {
+    const dup = d.mrn && state.patients.find((x) => x.mrn && x.mrn === d.mrn);
+    if (dup && await askConfirm(`A patient with hospital no. ${d.mrn} already exists (${dup.name}). Add these labs to that file instead of admitting a new patient?`, 'Add to existing file')) p = JSON.parse(JSON.stringify(dup));
+    else {
+      p = blankPatient();
+      ['name', 'mrn', 'sex', 'dob', 'admissionDate', 'ward', 'diagnosis'].forEach((k) => { p[k] = d[k] || p[k] || ''; });
+      p.source = label;
+      if (d.weight || d.height) p.measurements.push({ id: newId(), date: d.admissionDate || today(), weight: d.weight, height: d.height });
+    }
+  }
+  if (fu) { p.followUps = p.followUps || []; p.followUps.push(fu); }
+  state.importDraft = null;
+  savePatient(p, fu ? `Saved with ${Object.keys(labs).length} lab results` : 'Patient admitted');
+  go(`#/p/${p.id}/${fu ? 'followup' : 'overview'}`);
 }
 
 // =====================================================================
@@ -862,7 +950,9 @@ function tabFollowup(p, fid) {
       ${f.events ? `<p class="small" dir="auto"><b>Events:</b> ${nl2br(f.events)}</p>` : ''}
       ${abn ? `<div class="small">Abnormal labs: ${abn}</div>` : ''}</div>`;
   }).join('');
-  return `<div class="row gap no-print"><a class="btn" href="#/p/${p.id}/followup/new">+ New follow-up</a><a class="btn ghost" href="#/p/${p.id}/print/followup">Print follow-ups</a></div>
+  return `<div class="row gap wrap no-print"><a class="btn" href="#/p/${p.id}/followup/new">+ New follow-up</a>
+    <a class="btn ghost" href="#/import/his/${p.id}">${icon('hospital')} Import labs from HIS</a><a class="btn ghost" href="#/import/nci/${p.id}">${icon('clipboard')} Import labs from NCI orders</a>
+    <a class="btn ghost" href="#/p/${p.id}/print/followup">${icon('print')} Print follow-ups</a></div>
     ${cards || '<div class="card muted">No follow-up entries yet.</div>'}
     ${list.length ? `<div class="card"><h3>Lab trends</h3>${labTrendTable(p)}</div>` : ''}`;
 }
@@ -981,7 +1071,7 @@ function reportHTML(p, sel) {
         <tr><th>Wt/age z</th><td>${fmt(r.z.wfa, 2)}</td><th>Ht/age z · BMI/age z</th><td>${fmt(r.z.hfa, 2)} · ${fmt(r.z.bfa, 2)}</td></tr>
         <tr><th>REE</th><td colspan="3">${r.energy.ree ? `${h(r.energy.ree.text)} = ${fmt(r.energy.ree.value)} kcal (wt ${fmt(r.energy.weight)} kg)` : '—'}</td></tr>
         <tr><th>TEE</th><td colspan="3">REE × ${fmt(r.energy.activity, 2)} × ${fmt(r.energy.stress, 2)} = ${fmt(r.energy.teeCalc, 0)} kcal${r.energy.overridden ? ` (final ${fmt(r.energy.tee, 0)})` : ''}</td></tr>
-        <tr><th>Protein</th><td colspan="3">${fmt(r.protein.gkg, 2)} g/kg × ${fmt(r.protein.weight)} kg = ${fmt(r.protein.calc)} g${r.protein.overridden ? ` (final ${fmt(r.protein.value)})` : ''} · range ${fmt(r.protein.min)}–${fmt(r.protein.max)} g/day (${h(r.protein.guide?.label || '')}: ${fmt(r.protein.guide?.min, 2)}–${fmt(r.protein.guide?.max, 2)} g/kg)</td></tr>
+        <tr><th>Protein</th><td colspan="3">${fmt(r.protein.gkg, 2)} g/kg × ${fmt(r.protein.weight)} kg = ${fmt(r.protein.calc)} g${r.protein.overridden ? ` (final ${fmt(r.protein.value)})` : ''} · ${h(r.protein.guide?.label || '')}: ${gkgText(r.protein.guide)}</td></tr>
         <tr><th>Fluid</th><td colspan="3">Holliday–Segar (${fmt(r.fluid.weight)} kg) × ${fmt(r.fluid.percent, 0)}% = ${fmt(r.fluid.calc, 0)} mL${r.fluid.overridden ? ` (final ${fmt(r.fluid.value, 0)})` : ''} · ${fmt(r.fluid.perHour, 0)} mL/h</td></tr>
         ${cn.length ? `<tr><th>Concerns</th><td colspan="3">${h(cn.join(', '))}</td></tr>` : ''}
         ${la.dietOrder ? `<tr><th>Diet order</th><td colspan="3" dir="auto">${nl2br(la.dietOrder)}</td></tr>` : ''}
@@ -1035,7 +1125,7 @@ function reportHTML(p, sel) {
         .filter(([, v]) => v).map(([l, v]) => `<p><b>${l}:</b><br><span dir="auto">${nl2br(v)}</span></p>`).join('')}
       <p class="sign">Clinical dietitian: ${h(d.dietitian || settings.dietitian || '')} &nbsp;&nbsp; Signature: ____________________</p></section>`;
   }
-  s += '<p class="rep-credit">Created by Shahed Mahmoud</p>';
+  s += '<p class="rep-credit">Created by Dr. Shahed Mahmoud</p>';
   return s;
 }
 
@@ -1069,6 +1159,8 @@ function viewFormulas(parts = []) {
   const v = (x) => (x === null || x === undefined || x === '' ? '<span class="muted">?</span>' : h(x));
   return `<div class="card"><div class="row between"><h2>Oral formula list</h2>
     <div class="row gap"><a class="btn sm" href="#/formulas/new">+ Add product</a>${isCustomized() ? '<button class="btn sm ghost" data-action="resetFormulas">Reset to original list</button>' : ''}</div></div>
+    <p class="small">Formula data version: <b>${FORMULA_DATA_DATE}</b> (Nutritional Formula Comparison, ONS Comparison Table).</p>
+    ${outdatedProducts().length ? `<div class="alert warn">Your saved list keeps your older values for: <b>${h(outdatedProducts().join(', '))}</b>. <button class="btn sm" data-action="loadLatestFormulas">Load the latest label data</button><br><small>Products you added yourself are kept.</small></div>` : ''}
     <p class="small muted">Tap <b>Edit</b> to change a product or add its electrolytes from the label. ${store.mode === 'cloud' ? 'Changes are saved to your account and appear on all your devices.' : 'Changes are saved on this device.'} IV products are not included yet. "?" = not entered yet.</p>
     <div class="tablewrap"><table class="tbl"><thead><tr><th>ONS</th><th>Age gp.</th><th>Serving</th><th>kcal</th><th>Protein (g)</th><th>g ptn / 100 kcal</th>${ELECTROLYTES.map(([, l]) => `<th>${l} mg</th>`).join('')}<th>Source / note</th><th></th></tr></thead><tbody>
     ${list.map((f) => `<tr><td><b>${h(f.name)}</b>${f.type === 'module' ? ' <span class="pill">module</span>' : ''}</td><td>${h(ageLabel(f))}</td><td>${f.scoops ? f.scoops + ' scoops' : ''}${f.scoops && f.volume ? ' / ' : ''}${f.volume ? f.volume + ' mL' : ''}${!f.scoops && !f.volume ? '—' : ''}</td><td>${f.kcal}</td><td>${f.protein}</td><td>${fmt((f.protein / f.kcal) * 100)}</td>
@@ -1105,7 +1197,7 @@ document.addEventListener('input', (ev) => {
   if (t.closest('#pymsForm')) updatePymsLive(['weight', 'height', 'date'].includes(t.name));
   if (t.closest('#tpnForm')) updateTPNLive();
   if (t.closest('#regimenForm') || t.closest('#fuForm')) updateRegimenLive();
-  if (t.closest('#fuForm') && t.name?.startsWith('labs.')) {
+  if ((t.closest('#fuForm') || t.closest('#importForm')) && t.name?.startsWith('labs.')) {
     const fl = labFlag(t.name.slice(5), t.value); t.className = fl;
     const ft = t.parentElement.querySelector('.flagtxt'); if (ft) { ft.className = 'flagtxt ' + fl; ft.textContent = flagText(fl); }
   }
@@ -1119,6 +1211,7 @@ document.addEventListener('change', (ev) => {
     const p = getP(route().parts[1]); $('#report').innerHTML = reportHTML(p, settings.printSections);
   }
   if (t.id === 'importFile' && t.files[0]) importBackup(t.files[0]);
+  if (t.id === 'importFile2' && t.files[0]) { t.files[0].text().then((txt) => { $('#importText').value = txt; importRead(); }); return; }
   if (t.closest('#assessForm') && ['protein.renal', 'protein.guideline', 'protein.restrictMax'].includes(t.name)) {
     // when the protein range changes, move the chosen g/kg to the top of the new range
     const form = t.closest('form'); const r = C.computeAssessment(getP(form.dataset.pid), { ...readForm(form), protein: { ...readForm(form).protein, gPerKg: '' } });
@@ -1140,7 +1233,7 @@ document.addEventListener('submit', async (ev) => {
     return;
   }
   if (form.id === 'formulaForm') {
-    const list = JSON.parse(JSON.stringify(formulas()));
+    const list = JSON.parse(JSON.stringify(allFormulas()));
     const numK = ['minAge', 'maxAge', 'scoops', 'volume', 'kcal', 'protein', ...ELECTROLYTES.map((e) => e[0])];
     numK.forEach((k) => { d[k] = d[k] === '' ? null : +d[k]; });
     const id = form.dataset.id || d.name.toLowerCase().replace(/[^a-z0-9]+/g, '') + '-' + newId().slice(-4);
@@ -1149,6 +1242,7 @@ document.addEventListener('submit', async (ev) => {
     if (i >= 0) list[i] = item; else list.push(item);
     saveFormulas(list, 'Product saved'); go('#/formulas'); return;
   }
+  if (form.id === 'importForm') { await saveImport(form, d); return; }
   if (form.id === 'settingsForm') { Object.assign(settings, d); saveSettings(); toast('Settings saved'); return; }
   if (form.id === 'patientForm') {
     const p = form.dataset.new ? blankPatient() : JSON.parse(JSON.stringify(getP(form.dataset.id)));
@@ -1210,6 +1304,8 @@ const actions = {
     Object.entries(sug).forEach(([k, v]) => { form.querySelector(`[name="lytes.${k}"]`).value = v; });
     updateTPNLive(); toast('Electrolytes suggested from labs');
   },
+  importRead: () => importRead(),
+  importShowAll: () => { if (state.importDraft) { state.importDraft.showAll = true; state.importDraft.text = $('#importText').value; render(); } },
   addRegRow: () => { $('#regRows').insertAdjacentHTML('beforeend', regimenRow()); },
   addMedRow: () => { $('#medRows').insertAdjacentHTML('beforeend', medRow()); },
   rmMed: (el) => { el.closest('.medrow').remove(); updateRegimenLive(); },
@@ -1227,7 +1323,14 @@ const actions = {
   print: () => window.print(),
   deleteFormula: async (el) => {
     if (!(await askConfirm('Delete this product from the list?'))) return;
-    saveFormulas(formulas().filter((f) => f.id !== el.dataset.id), 'Product deleted'); go('#/formulas');
+    const id = el.dataset.id;
+    const list = JSON.parse(JSON.stringify(allFormulas()));
+    const next = DEFAULT_FORMULAS.some((d) => d.id === id) ? list.map((f) => (f.id === id ? { ...f, hidden: true } : f)) : list.filter((f) => f.id !== id);
+    saveFormulas(next, 'Product deleted'); go('#/formulas');
+  },
+  loadLatestFormulas: async () => {
+    if (!(await askConfirm('Replace the values of the standard products with the latest label data? Products you added yourself are kept.', 'Load latest data'))) return;
+    saveFormulas(latestDataList(), 'Latest formula data loaded'); render();
   },
   resetFormulas: async () => {
     if (!(await askConfirm('Go back to the original formula list? Your edits will be removed.', 'Reset'))) return;
@@ -1269,6 +1372,8 @@ store.init((user) => {
 }).catch((e) => { state.ready = true; $('#app').innerHTML = `<div class="card bad">Could not start: ${h(e.message)}</div>`; });
 
 window.__pnStarted = true;
+const APP_VERSION = '29 Nov 2026';
+try { const cr = document.querySelector('footer.credit'); if (cr) cr.textContent = `Created by Dr. Shahed Mahmoud · version ${APP_VERSION}`; } catch {}
 if ('serviceWorker' in navigator && location.protocol === 'https:') {
   try {
     navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then((reg) => reg.update()).catch(() => {});
