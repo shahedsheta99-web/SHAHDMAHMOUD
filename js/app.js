@@ -7,6 +7,8 @@ import { DEFAULT_FORMULAS, ELECTROLYTES, formulas, allFormulas, FORMULA_DATA_DAT
 import { LABS, labFlag } from './labs.js';
 import { growthChart, trendChart } from './charts.js';
 import * as TPN from './tpn.js';
+import { icon } from './icons.js';
+import { parseImport } from './importer.js';
 
 // ---------------- tiny helpers ----------------
 const $ = (s, el = document) => el.querySelector(s);
@@ -117,6 +119,8 @@ function render() {
   try {
     if (view === 'list') html = viewList();
     else if (view === 'new') html = viewPatientForm(blankPatient(), true);
+    else if (view === 'admit') html = viewAdmit();
+    else if (view === 'import') html = viewImport(parts[1], parts[2]);
     else if (view === 'formulas') html = viewFormulas(parts);
     else if (view === 'settings') html = viewSettings();
     else if (view === 'p') {
@@ -165,7 +169,7 @@ function viewList() {
     const tot = lp ? (+lp.s1 || 0) + (+lp.s2 || 0) + (+lp.s3 || 0) + (+lp.s4 || 0) : null;
     const risk = C.pymsRisk(tot);
     return `<a class="pcard" href="#/p/${p.id}">
-      <div class="pc-top"><strong dir="auto">${h(p.name || 'Unnamed')}</strong>
+      <div class="pc-top"><span class="avatar sm">${h(initials(p.name))}</span><strong dir="auto">${h(p.name || 'Unnamed')}</strong>${p.source ? `<span class="pill src">${h(p.source)}</span>` : ''}
         ${p.status === 'discharged' ? '<span class="pill">Discharged</span>' : ''}
         ${risk ? `<span class="pill ${risk.cls}">PYMS ${tot}</span>` : ''}</div>
       <div class="small muted">${h(p.mrn ? 'MRN ' + p.mrn + ' · ' : '')}${p.sex === 'F' ? 'Female' : p.sex === 'M' ? 'Male' : ''} · ${C.ageText(a)} ${p.ward ? '· ' + h(p.ward) : ''}</div>
@@ -176,9 +180,9 @@ function viewList() {
   return `<div class="toolbar">
       <input type="search" id="search" placeholder="Search name, MRN, diagnosis…" value="${h(settings.search || '')}">
       <select id="filter">${[['active', 'Active'], ['discharged', 'Discharged'], ['all', 'All']].map(([v, l]) => `<option value="${v}" ${v === filter ? 'selected' : ''}>${l}</option>`).join('')}</select>
-      <a class="btn" href="#/new">+ New patient</a>
+      <a class="btn" href="#/admit">${icon('userPlus')} Admit patient</a>
     </div>
-    <div class="grid-cards">${cards || `<div class="card muted">No patients yet. Tap <b>+ New patient</b> to create a patient file.</div>`}</div>`;
+    <div class="grid-cards">${cards || `<div class="card empty">${icon('users', 34)}<p><b>No patients yet</b></p><p class="muted small">Tap <b>Admit patient</b> to create a patient file: manually, from the HIS or from NCI orders.</p></div>`}</div>`;
 }
 
 // ---------------- patient demographics form ----------------
@@ -206,14 +210,18 @@ function viewPatientForm(p, isNew) {
 const TABS = [['overview', 'Overview'], ['assessment', 'Assessment'], ['pyms', 'PYMS'], ['growth', 'Growth'], ['formula', 'Formula'],
   ['followup', 'Follow-up'], ['tpn', 'TPN'], ['discharge', 'Discharge'], ['print', 'Print']];
 
+const TAB_ICONS = { overview: 'home', assessment: 'calc', pyms: 'shield', growth: 'growth', formula: 'bottle', followup: 'calendar', tpn: 'drip', discharge: 'exit', print: 'print' };
+const initials = (name) => String(name || '?').trim().split(/\s+/).slice(0, 2).map((w) => w[0] || '').join('').toUpperCase() || '?';
 function viewPatient(p, tab, rest) {
   const a = C.ageAt(p.dob);
-  const head = `<div class="phead">
-    <div><a href="#/" class="small">← Patients</a>
-      <h2 dir="auto">${h(p.name || 'Unnamed')} ${p.status === 'discharged' ? '<span class="pill">Discharged</span>' : ''}</h2>
-      <div class="small muted">${p.mrn ? 'MRN ' + h(p.mrn) + ' · ' : ''}${p.sex === 'F' ? 'Female' : 'Male'} · ${C.ageText(a)} · DOB ${fdate(p.dob)} ${p.ward ? '· ' + h(p.ward) : ''} ${p.diagnosis ? '· <span dir="auto">' + h(p.diagnosis) + '</span>' : ''}</div>
-    </div></div>
-    <nav class="tabs no-print">${TABS.map(([k, l]) => `<a href="#/p/${p.id}/${k}" class="${k === tab ? 'on' : ''}">${l}</a>`).join('')}</nav>`;
+  const chip = (lbl, val) => (val ? `<span class="pchip"><em>${lbl}</em> <span dir="auto">${h(val)}</span></span>` : '');
+  const head = `<a href="#/" class="small back no-print">← Patients</a>
+    <div class="phead">
+      <span class="avatar">${h(initials(p.name))}</span>
+      <div class="phead-main"><h2 dir="auto">${h(p.name || 'Unnamed')} ${p.status === 'discharged' ? '<span class="pill">Discharged</span>' : ''}${p.source ? ` <span class="pill src">from ${h(p.source)}</span>` : ''}</h2>
+        <div class="pchips">${chip('MRN', p.mrn)}${chip('Sex', p.sex === 'F' ? 'Female' : p.sex === 'M' ? 'Male' : '')}${chip('Age', C.ageText(a))}${chip('DOB', fdate(p.dob))}${chip('Ward', p.ward)}${chip('Dx', p.diagnosis)}</div>
+      </div></div>
+    <nav class="tabs no-print">${TABS.map(([k, l]) => `<a href="#/p/${p.id}/${k}" class="${k === tab ? 'on' : ''}">${icon(TAB_ICONS[k], 16)}<span>${l}</span></a>`).join('')}</nav>`;
   const body = {
     overview: () => tabOverview(p), edit: () => viewPatientForm(p, false), assessment: () => tabAssessment(p, rest[0]),
     formula: () => tabFormula(p, rest[0]), tpn: () => tabTPN(p, rest[0]), growth: () => tabGrowth(p), pyms: () => tabPyms(p, rest[0]),
@@ -705,6 +713,82 @@ function updateTPNLive() {
 }
 
 // =====================================================================
+//  ADMISSION (manual / HIS / NCI orders) and LAB IMPORT
+// =====================================================================
+const SOURCES = { his: ['HIS', 'Hospital Information System', 'hospital'], nci: ['NCI orders', 'NCI orders app', 'clipboard'] };
+function viewAdmit() {
+  const card = (href, ic, title, text) => `<a class="admit-card" href="${href}"><span class="admit-ico">${icon(ic, 30)}</span><b>${title}</b><span class="small muted">${text}</span></a>`;
+  return `<div class="card"><h2>${icon('userPlus', 22)} Admit patient</h2><p class="muted">Choose where the patient's details come from.</p>
+    <div class="admit-grid">
+      ${card('#/new', 'pen', 'Manual entry', 'Type the patient profile yourself.')}
+      ${card('#/import/his', 'hospital', 'From HIS', 'Paste the patient profile and labs copied from the HIS, or upload an exported file.')}
+      ${card('#/import/nci', 'clipboard', 'From NCI orders', 'Paste or upload the patient profile and labs exported from NCI orders.')}
+    </div>
+    <p class="small muted">A direct connection to the HIS or NCI orders needs access from the hospital IT department or the NCI orders owner. Until then, copy or export the data there and paste or upload it here. You check everything before it is saved.</p></div>`;
+}
+function viewImport(src, pid) {
+  const s = SOURCES[src] || SOURCES.his; const p = pid ? getP(pid) : null;
+  const d = state.importDraft && state.importDraft.src === src && state.importDraft.pid === (pid || null) ? state.importDraft : null;
+  const back = p ? `#/p/${p.id}/followup` : '#/admit';
+  let html = `<div class="card"><a href="${back}" class="small">← Back</a>
+    <h2>${icon(s[2], 22)} ${p ? `Import labs from ${s[0]}` : `Admit from ${s[0]}`}</h2>
+    ${p ? `<p class="muted">Patient: <b dir="auto">${h(p.name)}</b>${p.mrn ? ' · MRN ' + h(p.mrn) : ''}. The labs will be added as a new follow-up entry.</p>` : ''}
+    <ol class="small muted steps"><li>In the ${s[1]}, open the patient and copy the profile and lab results (or export them as a file).</li><li>Paste here or upload the file, then tap <b>Read data</b>.</li><li>Check and correct the values, then save.</li></ol>
+    <textarea id="importText" rows="8" dir="auto" placeholder="Paste here, e.g.&#10;Name: Test Patient&#10;Hospital No: 12345&#10;Date of birth: 01/06/2018&#10;Sex: Male&#10;Na 136&#10;K 5.6&#10;Urea 79">${h(d?.text || '')}</textarea>
+    <div class="row gap wrap"><button class="btn" data-action="importRead">${icon('check')} Read data</button>
+      <label class="btn ghost">${icon('upload')} Upload file<input type="file" id="importFile2" accept=".json,.csv,.txt,text/plain,application/json,text/csv" hidden></label></div></div>`;
+  if (d?.result) {
+    const r = d.result, pr = r.profile || {};
+    const found = Object.keys(r.labs || {}).length;
+    html += `<form id="importForm" class="card" data-src="${src}" data-pid="${p ? p.id : ''}">
+      <h3>Check before saving</h3>
+      ${!p ? `<div class="g3">
+        ${fld('Patient name', 'name', pr.name, { req: true, cls: 'span2' })}${fld('Hospital no. / MRN', 'mrn', pr.mrn)}
+        ${fld('Sex', 'sex', pr.sex, { type: 'select', req: true, options: [['', '— select —'], ['M', 'Male'], ['F', 'Female']] })}
+        ${fld('Date of birth' + (pr.dobApprox ? ' (approx. from age)' : ''), 'dob', pr.dob, { type: 'date', req: true })}
+        ${fld('Admission date', 'admissionDate', today(), { type: 'date' })}
+        ${fld('Ward / Room', 'ward', pr.ward)}${fld('Diagnosis', 'diagnosis', pr.diagnosis, { cls: 'span2' })}
+        ${fld('Weight', 'weight', pr.weight, { type: 'number', unit: 'kg' })}${fld('Height', 'height', pr.height, { type: 'number', unit: 'cm' })}
+      </div>` : ''}
+      <h4>Lab results ${found ? `(${found} recognised)` : '(none recognised: type them below or check the pasted text)'}</h4>
+      ${fld('Lab date', 'labDate', r.labDate || today(), { type: 'date' })}
+      <div class="g5 labsgrid">${LABS.filter(([k]) => r.labs?.[k] != null || d.showAll).map(([k, l, u, lo, hi]) => { const v = r.labs?.[k] ?? ''; const fl = labFlag(k, v);
+        return `<label class="fld lab"><span>${l} <em>${u}</em></span><input type="number" step="any" inputmode="decimal" name="labs.${k}" value="${h(v)}" class="${fl}"><small class="muted">${lo != null || hi != null ? `${lo ?? ''}–${hi ?? ''}` : ''} <b class="flagtxt ${fl}">${flagText(fl)}</b></small></label>`; }).join('')}</div>
+      ${!d.showAll ? '<button type="button" class="btn sm ghost" data-action="importShowAll">Show all lab boxes</button>' : ''}
+      <div class="savebar no-print"><button class="btn">${icon('check')} ${p ? 'Add labs to patient file' : 'Admit patient'}</button><a class="btn ghost" href="${back}">Cancel</a></div>
+    </form>`;
+  }
+  return html;
+}
+function importRead() {
+  const route0 = route().parts; const src = route0[1], pid = route0[2] || null;
+  const text = $('#importText').value;
+  state.importDraft = { src, pid, text, result: parseImport(text), showAll: false };
+  render(); setTimeout(() => $('#importForm')?.scrollIntoView({ behavior: 'smooth' }), 50);
+}
+async function saveImport(form, d) {
+  const src = form.dataset.src, label = (SOURCES[src] || SOURCES.his)[0];
+  const labs = {}; Object.entries(d.labs || {}).forEach(([k, v]) => { if (v !== '' && v != null) labs[k] = v; });
+  const fu = Object.keys(labs).length ? { id: newId(), date: d.labDate || today(), labs, events: `Labs imported from ${label}`, regimen: { items: [] }, vitals: {} } : null;
+  let p;
+  if (form.dataset.pid) p = JSON.parse(JSON.stringify(getP(form.dataset.pid)));
+  else {
+    const dup = d.mrn && state.patients.find((x) => x.mrn && x.mrn === d.mrn);
+    if (dup && await askConfirm(`A patient with hospital no. ${d.mrn} already exists (${dup.name}). Add these labs to that file instead of admitting a new patient?`, 'Add to existing file')) p = JSON.parse(JSON.stringify(dup));
+    else {
+      p = blankPatient();
+      ['name', 'mrn', 'sex', 'dob', 'admissionDate', 'ward', 'diagnosis'].forEach((k) => { p[k] = d[k] || p[k] || ''; });
+      p.source = label;
+      if (d.weight || d.height) p.measurements.push({ id: newId(), date: d.admissionDate || today(), weight: d.weight, height: d.height });
+    }
+  }
+  if (fu) { p.followUps = p.followUps || []; p.followUps.push(fu); }
+  state.importDraft = null;
+  savePatient(p, fu ? `Saved with ${Object.keys(labs).length} lab results` : 'Patient admitted');
+  go(`#/p/${p.id}/${fu ? 'followup' : 'overview'}`);
+}
+
+// =====================================================================
 //  GROWTH
 // =====================================================================
 function gatherPoints(p) {
@@ -866,7 +950,9 @@ function tabFollowup(p, fid) {
       ${f.events ? `<p class="small" dir="auto"><b>Events:</b> ${nl2br(f.events)}</p>` : ''}
       ${abn ? `<div class="small">Abnormal labs: ${abn}</div>` : ''}</div>`;
   }).join('');
-  return `<div class="row gap no-print"><a class="btn" href="#/p/${p.id}/followup/new">+ New follow-up</a><a class="btn ghost" href="#/p/${p.id}/print/followup">Print follow-ups</a></div>
+  return `<div class="row gap wrap no-print"><a class="btn" href="#/p/${p.id}/followup/new">+ New follow-up</a>
+    <a class="btn ghost" href="#/import/his/${p.id}">${icon('hospital')} Import labs from HIS</a><a class="btn ghost" href="#/import/nci/${p.id}">${icon('clipboard')} Import labs from NCI orders</a>
+    <a class="btn ghost" href="#/p/${p.id}/print/followup">${icon('print')} Print follow-ups</a></div>
     ${cards || '<div class="card muted">No follow-up entries yet.</div>'}
     ${list.length ? `<div class="card"><h3>Lab trends</h3>${labTrendTable(p)}</div>` : ''}`;
 }
@@ -1039,7 +1125,7 @@ function reportHTML(p, sel) {
         .filter(([, v]) => v).map(([l, v]) => `<p><b>${l}:</b><br><span dir="auto">${nl2br(v)}</span></p>`).join('')}
       <p class="sign">Clinical dietitian: ${h(d.dietitian || settings.dietitian || '')} &nbsp;&nbsp; Signature: ____________________</p></section>`;
   }
-  s += '<p class="rep-credit">Created by Shahed Mahmoud</p>';
+  s += '<p class="rep-credit">Created by Dr. Shahed Mahmoud</p>';
   return s;
 }
 
@@ -1111,7 +1197,7 @@ document.addEventListener('input', (ev) => {
   if (t.closest('#pymsForm')) updatePymsLive(['weight', 'height', 'date'].includes(t.name));
   if (t.closest('#tpnForm')) updateTPNLive();
   if (t.closest('#regimenForm') || t.closest('#fuForm')) updateRegimenLive();
-  if (t.closest('#fuForm') && t.name?.startsWith('labs.')) {
+  if ((t.closest('#fuForm') || t.closest('#importForm')) && t.name?.startsWith('labs.')) {
     const fl = labFlag(t.name.slice(5), t.value); t.className = fl;
     const ft = t.parentElement.querySelector('.flagtxt'); if (ft) { ft.className = 'flagtxt ' + fl; ft.textContent = flagText(fl); }
   }
@@ -1125,6 +1211,7 @@ document.addEventListener('change', (ev) => {
     const p = getP(route().parts[1]); $('#report').innerHTML = reportHTML(p, settings.printSections);
   }
   if (t.id === 'importFile' && t.files[0]) importBackup(t.files[0]);
+  if (t.id === 'importFile2' && t.files[0]) { t.files[0].text().then((txt) => { $('#importText').value = txt; importRead(); }); return; }
   if (t.closest('#assessForm') && ['protein.renal', 'protein.guideline', 'protein.restrictMax'].includes(t.name)) {
     // when the protein range changes, move the chosen g/kg to the top of the new range
     const form = t.closest('form'); const r = C.computeAssessment(getP(form.dataset.pid), { ...readForm(form), protein: { ...readForm(form).protein, gPerKg: '' } });
@@ -1155,6 +1242,7 @@ document.addEventListener('submit', async (ev) => {
     if (i >= 0) list[i] = item; else list.push(item);
     saveFormulas(list, 'Product saved'); go('#/formulas'); return;
   }
+  if (form.id === 'importForm') { await saveImport(form, d); return; }
   if (form.id === 'settingsForm') { Object.assign(settings, d); saveSettings(); toast('Settings saved'); return; }
   if (form.id === 'patientForm') {
     const p = form.dataset.new ? blankPatient() : JSON.parse(JSON.stringify(getP(form.dataset.id)));
@@ -1216,6 +1304,8 @@ const actions = {
     Object.entries(sug).forEach(([k, v]) => { form.querySelector(`[name="lytes.${k}"]`).value = v; });
     updateTPNLive(); toast('Electrolytes suggested from labs');
   },
+  importRead: () => importRead(),
+  importShowAll: () => { if (state.importDraft) { state.importDraft.showAll = true; state.importDraft.text = $('#importText').value; render(); } },
   addRegRow: () => { $('#regRows').insertAdjacentHTML('beforeend', regimenRow()); },
   addMedRow: () => { $('#medRows').insertAdjacentHTML('beforeend', medRow()); },
   rmMed: (el) => { el.closest('.medrow').remove(); updateRegimenLive(); },
@@ -1282,8 +1372,8 @@ store.init((user) => {
 }).catch((e) => { state.ready = true; $('#app').innerHTML = `<div class="card bad">Could not start: ${h(e.message)}</div>`; });
 
 window.__pnStarted = true;
-const APP_VERSION = '28 Nov 2026';
-try { const cr = document.querySelector('footer.credit'); if (cr) cr.textContent = `Created by Shahed Mahmoud · version ${APP_VERSION}`; } catch {}
+const APP_VERSION = '29 Nov 2026';
+try { const cr = document.querySelector('footer.credit'); if (cr) cr.textContent = `Created by Dr. Shahed Mahmoud · version ${APP_VERSION}`; } catch {}
 if ('serviceWorker' in navigator && location.protocol === 'https:') {
   try {
     navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then((reg) => reg.update()).catch(() => {});
