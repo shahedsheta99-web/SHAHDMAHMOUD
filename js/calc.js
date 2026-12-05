@@ -99,7 +99,7 @@ export const ACTIVITY_FACTORS = [1.0, 1.1, 1.2, 1.3, 1.4, 1.5];
 export const STRESS_FACTORS = [1.0, 1.1, 1.2, 1.3, 1.4, 1.5, 1.6, 1.7, 1.8, 1.95, 2.0, 2.25];
 
 // ---------- Protein ----------
-//  'aspen' (unit protocol, default): the MAXIMUM for age only — < 1 y 3 g/kg · 1–10 y 2.5 g/kg · > 10 y 1.5 g/kg
+//  'aspen' (unit protocol, default): the MAXIMUM for age only — < 1 y 3 g/kg · 1–10 y 2.5 g/kg · > 10 y 2 g/kg
 //   (formula / regimen checks accept ±10 % around this target)
 //  'dri'  : DRI/RDA values for stable / healthy maintenance
 export function driProtein(ageYears) {
@@ -115,7 +115,7 @@ export function proteinGuide(guideline, ageYears) {
   if (guideline === 'dri') { const d = driProtein(ageYears); return { min: d, max: d, label: 'DRI for age' }; }
   if (ageYears < 1) return { min: 3, max: 3, single: true, label: 'Age < 1 y' };
   if (ageYears <= 10) return { min: 2.5, max: 2.5, single: true, label: 'Age 1–10 y' };
-  return { min: 1.5, max: 1.5, single: true, label: 'Age > 10 y' };
+  return { min: 2, max: 2, single: true, label: 'Age > 10 y' };
 }
 
 //  Protein restriction in renal impairment. Default ranges (editable in the app):

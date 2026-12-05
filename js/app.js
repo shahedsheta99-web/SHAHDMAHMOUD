@@ -324,7 +324,7 @@ function tabAssessment(p, aid) {
     </div></div>
 
     <div class="card"><h3>Protein</h3><div class="g3">
-      ${fld('Range', 'protein.guideline', pr.guideline, { type: 'select', options: [['aspen', 'By age (maximum): <1 y 3 · 1–10 y 2.5 · >10 y 1.5 g/kg'], ['dri', 'DRI (stable / maintenance)']], cls: 'span2' })}
+      ${fld('Range', 'protein.guideline', pr.guideline, { type: 'select', options: [['aspen', 'By age (maximum): <1 y 3 · 1–10 y 2.5 · >10 y 2 g/kg'], ['dri', 'DRI (stable / maintenance)']], cls: 'span2' })}
       ${fld('Weight used', 'protein.weightBasis', pr.weightBasis, { type: 'select', options: wOpts })}
       ${fld('Custom weight', 'protein.customWeight', pr.customWeight, { type: 'number', unit: 'kg', cls: 'cw' })}
       ${fld('Renal status', 'protein.renal', pr.renal || 'none', { type: 'select', options: C.RENAL_OPTIONS, cls: 'span2' })}
@@ -1372,7 +1372,7 @@ store.init((user) => {
 }).catch((e) => { state.ready = true; $('#app').innerHTML = `<div class="card bad">Could not start: ${h(e.message)}</div>`; });
 
 window.__pnStarted = true;
-const APP_VERSION = '29 Nov 2026';
+const APP_VERSION = '5 Dec 2026';
 try { const cr = document.querySelector('footer.credit'); if (cr) cr.textContent = `Created by Dr. Shahed Mahmoud · version ${APP_VERSION}`; } catch {}
 if ('serviceWorker' in navigator && location.protocol === 'https:') {
   try {
